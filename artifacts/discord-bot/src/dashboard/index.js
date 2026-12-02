@@ -506,6 +506,29 @@ export function createDashboard({ client, legacyApi, deps = {} }) {
     };
   }
 
+  async function handlePublicEvents(req, res, guildId) {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    if (!snowflake(guildId)) return send(res, 404, { error: "Server not found" });
+    const guild = client.guilds.cache.get(guildId) || await client.guilds.fetch?.(guildId).catch(() => null);
+    if (!guild) return send(res, 404, { error: "Server not found" });
+    try {
+      const scheduledEvents = await guild.scheduledEvents.fetch();
+      return send(res, 200, [...scheduledEvents.values()].map((event) => ({
+        id: event.id,
+        name: event.name,
+        description: event.description ?? "",
+        startTime: event.scheduledStartAt?.toISOString() ?? null,
+        endTime: event.scheduledEndAt?.toISOString() ?? null,
+        status: event.status,
+        url: `https://discord.com/events/${guild.id}/${event.id}`,
+      })));
+    } catch (error) {
+      console.error("Could not fetch Discord events:", error);
+      return send(res, 500, { error: "Could not fetch Discord events" });
+    }
+  }
+
   async function dispatch(req, res, url, pathname, isAuth) {
     if (!client.isReady()) throw new HttpError(503, "Nilou is waking up. Try again in a few seconds.");
 
@@ -518,6 +541,11 @@ export function createDashboard({ client, legacyApi, deps = {} }) {
     }
 
     if (req.method === "OPTIONS") {
+      if (pathname.startsWith("/api/events/")) {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      }
       res.statusCode = 204;
       res.end();
       return undefined;
@@ -525,6 +553,9 @@ export function createDashboard({ client, legacyApi, deps = {} }) {
 
     if (pathname === "/api/public/stats" && req.method === "GET") return send(res, 200, publicStats());
     if (pathname === "/api/public/bot" && req.method === "GET") return send(res, 200, publicBot(req));
+
+    const eventsMatch = pathname.match(/^\/api\/events\/([^/]+)$/);
+    if (eventsMatch && req.method === "GET") return handlePublicEvents(req, res, eventsMatch[1]);
 
     const session = getSession(req);
     if (!session) throw new HttpError(401, "Sign in with Discord first.");

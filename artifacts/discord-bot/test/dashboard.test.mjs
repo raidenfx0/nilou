@@ -162,6 +162,16 @@ test("public stats need no login and expose only aggregates", async () => {
   assert.ok(!("tickets" in body));
 });
 
+test("public events JSON endpoint stays accessible without login", async () => {
+  const res = await fetch(`${base}/api/events/${OWNED}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+  const body = await res.json();
+  assert.ok(Array.isArray(body));
+  const missing = await fetch(`${base}/api/events/${NOBOT}`);
+  assert.equal(missing.status, 404);
+});
+
 test("everything else rejects anonymous callers, including the old open endpoints", async () => {
   for (const path of ["/api/me", `/api/guild/${OWNED}`, "/api/stats", "/api/triggers", "/api/support", "/api/guilds"]) {
     const res = await fetch(`${base}${path}`);
