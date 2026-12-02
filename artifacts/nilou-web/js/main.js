@@ -1,7 +1,7 @@
 // Router + boot. Three screens: homepage (/), server picker (/dashboard), server settings (/dashboard/:id/:tab).
 import { api, ApiError, setUnauthorizedHandler, toast } from "./lib.js";
 import { startWater } from "./water.js";
-import { renderLanding } from "./landing.js";
+import { renderLanding } from "./landing.js?v=2";
 import { renderPicker, renderGuild } from "./app.js";
 
 const root = document.getElementById("app");

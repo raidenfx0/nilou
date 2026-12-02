@@ -44,7 +44,7 @@ app.use((req, res, next) => {
     return express.static(root, {
       index: false,
       setHeaders: (response, file) => {
-        response.setHeader("Cache-Control", file.endsWith(".html") ? "no-cache" : "public, max-age=3600");
+        response.setHeader("Cache-Control", /\.(html|js|css)$/.test(file) ? "no-cache" : "public, max-age=3600");
       },
     })(req, res, next);
   }

@@ -4,7 +4,7 @@
 // On phones it falls back to a plain stack whose sections zoom in as they arrive. People who ask
 // their device for reduced motion start on the plain stack too, with a button to switch 3D on.
 import { h, clear, icon, fmtNumber } from "./lib.js";
-import { createModel } from "./model.js";
+import { createModel } from "./model.js?v=2";
 
 const LOGO = "/assets/logo.webp";
 const POSTER = "/assets/nilou.jpg";
