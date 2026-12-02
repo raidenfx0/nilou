@@ -575,13 +575,12 @@ export function securityHeaders(req, res, next) {
     "Content-Security-Policy",
     [
       "default-src 'self'",
-      // Sketchfab hosts Nilou's 3D model: its viewer script, and the embed itself in an iframe.
-      "script-src 'self' https://static.sketchfab.com",
+      "script-src 'self'",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       "img-src 'self' data: blob: https:",
       "connect-src 'self'",
-      "frame-src https://sketchfab.com",
+      "frame-src 'none'",
       "worker-src 'self' blob:",
       "frame-ancestors 'none'",
       "base-uri 'self'",

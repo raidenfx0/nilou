@@ -1,10 +1,10 @@
 // The homepage: a scroll-driven fly-through of the Zubayr Theater.
 // Five scenes sit one behind another in real 3D (CSS perspective). Scrolling moves the camera
-// forward through them while Nilou's 3D model turns and zooms in its own window on top.
+// forward through them while Nilou's portrait zooms in its own window on top.
 // On phones it falls back to a plain stack whose sections zoom in as they arrive. People who ask
 // their device for reduced motion start on the plain stack too, with a button to switch 3D on.
 import { h, clear, icon, fmtNumber } from "./lib.js";
-import { createModel, MODEL_CREDIT } from "./model.js";
+import { createModel } from "./model.js";
 
 const LOGO = "/assets/logo.webp";
 const POSTER = "/assets/nilou.jpg";
@@ -249,12 +249,7 @@ export function renderLanding(root, ctx) {
             : h("a", { class: "btn btn-primary", href: loginHref }, discordIcon(), "Log in with Discord"),
           bot?.inviteUrl ? h("a", { class: "btn btn-ghost", href: bot.inviteUrl, target: "_blank", rel: "noopener" }, "Add Nilou to a server") : null)),
       lyr("fine fade", { x: 0, y: 790, w: 1440, z: 20 },
-        h("p", null,
-          "Nilou is a fan-made bot. Genshin Impact and its characters and artwork belong to HoYoverse. 3D model: ",
-          h("a", { href: MODEL_CREDIT.url, target: "_blank", rel: "noopener nofollow" }, MODEL_CREDIT.title),
-          " by ",
-          h("a", { href: MODEL_CREDIT.authorUrl, target: "_blank", rel: "noopener nofollow" }, MODEL_CREDIT.author),
-          " on Sketchfab."))));
+        h("p", null, "Nilou is a fan-made bot. Genshin Impact and its characters and artwork belong to HoYoverse."))));
 
   const sceneEls = [hero, features, commands, dash, finale];
   const scenes = sceneEls.map((el) => ({ el, rig: el.querySelector(".rig") }));
@@ -343,12 +338,9 @@ export function renderLanding(root, ctx) {
     const mine = createModel({ poster: POSTER });
     model = mine;
     if (flat) {
-      const load = h("button", { class: "btn btn-ghost btn-sm portal-load", type: "button" }, "View in 3D");
-      load.addEventListener("click", () => { load.remove(); mine.start(); mine.setLive(true); });
-      modelSlot.replaceChildren(mine.el, load);
+      modelSlot.replaceChildren(mine.el);
     } else {
       modelRig.replaceChildren(mine.el);
-      setTimeout(() => { if (model === mine) mine.start(); }, 700);
     }
   };
 

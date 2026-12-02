@@ -96,12 +96,12 @@
 .dot { width: 9px; height: 9px; border-radius: 50%; background: #6a5f80; }
 .dot.on { background: var(--ok); box-shadow: 0 0 12px var(--ok); }
 
-/* ───────── Nilou's window: the 3D model in an arch ───────── */
+/* ───────── Nilou's window: her portrait in an arch ───────── */
 .model-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; perspective: 1400px; perspective-origin: 50% 46%; }
 .model-rig { position: absolute; left: 50%; top: 50%; width: 1440px; height: 860px; }
 .portal-wrap { position: absolute; left: 0; top: 0; width: 640px; height: 820px; pointer-events: none; will-change: transform, opacity; }
 .portal {
-  position: absolute; left: 0; right: 0; top: 0; bottom: 44px; isolation: isolate; overflow: hidden;
+  position: absolute; inset: 0; isolation: isolate; overflow: hidden;
   border-radius: 320px 320px 26px 26px;
   border: 2px solid rgba(242, 199, 122, 0.6);
   background: radial-gradient(120% 80% at 50% 28%, #3b2170 0%, #1a1030 55%, #0c0719 100%);
@@ -112,34 +112,12 @@
 .portal-poster {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%;
   transform-origin: 50% 26%; transform: scale(calc(1.06 + var(--zoom, 0) * 0.5));
-  transition: opacity 0.7s; user-select: none; -webkit-user-drag: none;
+  user-select: none; -webkit-user-drag: none;
 }
-.portal-frame {
-  position: absolute; left: -4%; top: -6%; width: 108%; height: 112%; border: 0; background: transparent;
-  color-scheme: normal; opacity: 0; transition: opacity 0.8s; pointer-events: none;
-}
-.portal-wrap.is-ready .portal-frame { opacity: 1; }
-.portal-wrap.is-ready .portal-poster { opacity: 0; }
 .portal-shade {
   position: absolute; inset: 0; pointer-events: none;
   background: radial-gradient(ellipse at 50% 40%, transparent 56%, rgba(10, 7, 20, 0.55) 100%), linear-gradient(180deg, transparent 72%, rgba(10, 7, 20, 0.6));
 }
-.portal-status { position: absolute; left: 0; right: 0; bottom: 22px; text-align: center; font-size: 13px; letter-spacing: 0.08em; color: var(--muted); text-shadow: 0 1px 8px #000; }
-.portal-status a { color: var(--gold); }
-.portal-wrap.is-loading .portal-status::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 10px; border-radius: 50%; background: var(--hydro); animation: pulse 1s ease-in-out infinite; }
-.portal-wrap.is-ready .portal-status { display: none; }
-.portal-wrap.is-failed .portal-status { pointer-events: auto; }
-@keyframes pulse { 50% { opacity: 0.25; transform: scale(0.6); } }
-.portal-tools { position: absolute; left: 0; right: 0; bottom: 0; height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px; font-size: 13px; pointer-events: none; }
-.portal-tools > * { pointer-events: auto; }
-.portal-turn { background: rgba(10, 7, 20, 0.72); border: 1px solid var(--line-strong); color: var(--text); padding: 6px 14px; border-radius: 99px; transition: border-color 0.2s; }
-.portal-turn:hover { border-color: var(--gold); }
-.portal-turn[hidden] { display: none; }
-.portal-credit { margin-left: auto; color: var(--faint); text-decoration: none; }
-.portal-credit:hover { color: var(--muted); text-decoration: underline; }
-.portal-wrap.is-live .portal-frame { pointer-events: auto; }
-.portal-wrap.is-live .portal { cursor: grab; }
-.portal-load { position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%); z-index: 3; }
 
 .view-toggle { white-space: nowrap; }
 

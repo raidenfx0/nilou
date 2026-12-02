@@ -28,12 +28,10 @@ Optional variables:
 
 ## The homepage
 
-Scrolling flies the camera through five scenes (stage, features, commands, dashboard, log in). Nilou's 3D model sits in an arch on top and zooms in and out as you scroll.
+Scrolling flies the camera through five scenes (stage, features, commands, dashboard, log in). Nilou's portrait (`assets/nilou.jpg`) sits in an arch on top and zooms in and out as you scroll.
 
-- **3D model.** It is the Sketchfab model [nilou by akihiroochi](https://sketchfab.com/3d-models/nilou-885f890fa4f24ca5af9eedb0a48fd005), embedded from sketchfab.com. The credit is shown next to it, so keep it. To use a different model, change `MODEL_UID` in `js/model.js`. While the model loads, or if Sketchfab can't be reached, the arch shows `assets/nilou.jpg` instead.
-- **Turning the model.** "Drag to turn Nilou" under the arch hands the mouse to the model. "Back to scrolling" gives it back.
-- **Phones and "Simple view".** Screens up to 760px wide get a plain page whose sections zoom in as they arrive, and the model loads when you tap "View in 3D". People whose device asks for reduced motion start on the plain page too, with a "Turn on 3D scroll" button. The choice is remembered in the browser.
-- **Security headers.** The bot's web server allows `https://static.sketchfab.com` for scripts and `https://sketchfab.com` for frames (see `securityHeaders` in `artifacts/discord-bot/src/dashboard/index.js`). Nothing else outside your own site is allowed.
+- **Phones and "Simple view".** Screens up to 760px wide get a plain page whose sections zoom in as they arrive. People whose device asks for reduced motion start on the plain page too, with a "Turn on 3D scroll" button. The choice is remembered in the browser.
+- **Security headers.** Nothing outside your own site is allowed by `securityHeaders` in `artifacts/discord-bot/src/dashboard/index.js` (aside from Google Fonts and Discord OAuth form actions).
 
 ## Font and logo
 
