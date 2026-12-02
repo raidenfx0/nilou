@@ -2,39 +2,60 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
+import { createDashboard, securityHeaders } from "./dashboard/index.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const dashboardDist = path.resolve(__dirname, "../../dashboard/dist/public");
+
+// New dashboard (static, no build step). Falls back to the old built dashboard if it is missing.
+const webRoot = path.resolve(__dirname, "../../nilou-web");
+const legacyDashboardDist = path.resolve(__dirname, "../../dashboard/dist/public");
+const staticRoot = () => (fs.existsSync(path.join(webRoot, "index.html")) ? webRoot : legacyDashboardDist);
 
 const app = express();
-let handleApiRequest = null;
+app.disable("x-powered-by");
+let handleDashboardRequest = null;
 
-// Allow parsed bodies or route to API handler
-app.use((req, res, next) => {
-  if (req.url.startsWith("/api") || req.url.startsWith("/bot-api")) {
-    if (typeof handleApiRequest === "function") {
-      return handleApiRequest(req, res);
-    }
-    res.writeHead(503, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "Bot is starting up, please try again in a few seconds." }));
-    return;
+// /auth/* and /api/* go through the dashboard layer (Discord login + Manage Server checks).
+app.use(async (req, res, next) => {
+  const isDashboardPath = /^\/(api|bot-api|auth)(\/|\?|$)/.test(req.url);
+  if (!isDashboardPath) return next();
+  if (!handleDashboardRequest) {
+    res.statusCode = 503;
+    res.setHeader("Content-Type", "application/json");
+    return res.end(JSON.stringify({ error: "Bot is starting up, please try again in a few seconds." }));
+  }
+  try {
+    if (await handleDashboardRequest(req, res)) return;
+  } catch (error) {
+    console.error("Dashboard request failed:", error);
+    if (!res.headersSent) res.statusCode = 500;
+    return res.end();
   }
   next();
 });
 
-// Serve dashboard static assets dynamically
+app.use(securityHeaders);
+
+// Serve the dashboard's static files.
 app.use((req, res, next) => {
-  if (fs.existsSync(dashboardDist)) {
-    return express.static(dashboardDist)(req, res, next);
+  const root = staticRoot();
+  if (fs.existsSync(root)) {
+    return express.static(root, {
+      index: false,
+      setHeaders: (response, file) => {
+        response.setHeader("Cache-Control", file.endsWith(".html") ? "no-cache" : "public, max-age=3600");
+      },
+    })(req, res, next);
   }
   next();
 });
 
 // SPA fallback to index.html or keep-alive message
 app.get("*", (req, res) => {
-  const indexHtml = path.join(dashboardDist, "index.html");
+  const indexHtml = path.join(staticRoot(), "index.html");
   if (fs.existsSync(indexHtml)) {
+    res.setHeader("Cache-Control", "no-cache");
     return res.sendFile(indexHtml);
   }
   res.send("🌸 Nilou Bot is running! (Dashboard will load here once built)");
@@ -102,10 +123,10 @@ import {
 import { handleGiveawayButton, restoreGiveawayTimers } from "./commands/giveaway.js";
 import { handleHelpSelect, handleHelpButton } from "./commands/help.js";
 import {
+  handleModmailMessage,
   handleModmailSelect,
   handleModmailCloseButton,
   getModmailDashboardConfig,
-  handleModmailMessage,
 } from "./commands/modmail.js";
 import { updateVoiceStatus } from "./commands/music.js";
 import {
@@ -113,6 +134,7 @@ import {
   upsertTrigger,
   deleteTrigger,
   getAllWarnings,
+  removeWarning,
   upsertGuildSettings,
   upsertModmailConfig,
   getLeaderboard,
@@ -698,10 +720,8 @@ async function processApiRequest(req, res) {
   if (req.url?.startsWith("/bot-api")) {
     req.url = req.url.replace(/^\/bot-api/, "/api");
   }
+  // Same-origin only: the dashboard layer (src/dashboard) authenticates every call before it gets here.
   res.setHeader("Content-Type", "application/json");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
   if (req.method === "OPTIONS") {
     res.statusCode = 204;
@@ -769,6 +789,39 @@ async function processApiRequest(req, res) {
       res.end(JSON.stringify(list));
       return;
     }
+
+    if (url.startsWith("/api/events/")) {
+  const guildId = url.slice("/api/events/".length);
+  const guild = await client.guilds.fetch(guildId).catch(() => null);
+
+  if (!guild) {
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: "Server not found" }));
+    return;
+  }
+
+  try {
+    const scheduledEvents = await guild.scheduledEvents.fetch();
+
+    res.end(JSON.stringify(
+      [...scheduledEvents.values()].map((event) => ({
+        id: event.id,
+        name: event.name,
+        description: event.description ?? "",
+        startTime: event.scheduledStartAt?.toISOString() ?? null,
+        endTime: event.scheduledEndAt?.toISOString() ?? null,
+        status: event.status,
+        url: `https://discord.com/events/${guild.id}/${event.id}`,
+      })),
+    ));
+  } catch (error) {
+    console.error("Could not fetch Discord events:", error);
+    res.statusCode = 500;
+    res.end(JSON.stringify({ error: "Could not fetch Discord events" }));
+  }
+
+  return;
+}
 
     if (url === "/api/giveaways") {
       res.end(
@@ -1295,10 +1348,21 @@ async function processApiRequest(req, res) {
   res.end(JSON.stringify({ error: "Not found" }));
 }
 
-handleApiRequest = processApiRequest;
+handleDashboardRequest = createDashboard({
+  client,
+  legacyApi: processApiRequest,
+  deps: { getAllWarnings, removeWarning, getTicketDashboardConfig, getModmailDashboardConfig },
+});
 
-const server = createServer(processApiRequest);
+// The raw API port is only for local tooling now, and goes through the same login/permission checks.
+const server = createServer(async (req, res) => {
+  const handled = await handleDashboardRequest(req, res).catch(() => false);
+  if (!handled) {
+    res.statusCode = 404;
+    res.end();
+  }
+});
 
-server.listen(BOT_API_PORT, "0.0.0.0", () => {
-  console.log(`🌐 Bot HTTP API running on port ${BOT_API_PORT}`);
+server.listen(BOT_API_PORT, "127.0.0.1", () => {
+  console.log(`🌐 Bot HTTP API running on port ${BOT_API_PORT} (localhost only)`);
 });

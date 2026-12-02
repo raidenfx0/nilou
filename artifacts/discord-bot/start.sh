@@ -35,9 +35,11 @@ cd "$(dirname "$0")"
 #   done
 # fi
 
-# ─── Build dashboard if missing ─────────────────────────────────────────────
-if [ ! -f "../dashboard/dist/public/index.html" ]; then
-  echo "🎨 Building Nilou Dashboard..."
+# ─── Dashboard ──────────────────────────────────────────────────────────────
+# The new dashboard (../nilou-web) is plain static files, so there is nothing to build.
+# Only fall back to building the old Vite dashboard if the new one is missing.
+if [ ! -f "../nilou-web/index.html" ] && [ ! -f "../dashboard/dist/public/index.html" ]; then
+  echo "🎨 Building legacy Nilou Dashboard..."
   (cd ../dashboard && PORT=10000 BASE_PATH=/ pnpm run build) || echo "⚠️ Dashboard build skipped or failed"
 fi
 
