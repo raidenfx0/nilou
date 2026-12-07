@@ -52,12 +52,12 @@ plugins:
     # Tried in order. MUSIC is search-only (ytmsearch:); the others can play.
     # ANDROID_VR and TVHTML5_SIMPLY work without a poToken. WEB and WEBEMBEDDED
     # mostly need a poToken from datacenter IPs, so they come last.
-    clients:
-      - MUSIC
-      - ANDROID_VR
-      - TVHTML5_SIMPLY
-      - WEB
-      - WEBEMBEDDED
+   clients:
+  - TV
+  - ANDROID_VR
+  - TVHTML5_SIMPLY
+  - WEB
+  - WEBEMBEDDED
     # If YouTube answers "Sign in to confirm you're not a bot" from Render's IP,
     # enable OAuth (burner Google account) or a poToken. Set these as Render
     # env vars (Spring maps them onto this block) instead of editing this file:
