@@ -1,0 +1,80 @@
+# Lavalink v4 configuration for Render's Free tier.
+# Secrets and Render-specific values come from environment variables, so this
+# file can live in a public repo.
+
+server:
+  # Lavalink binds to $PORT, falling back to 2333 when PORT is unset.
+  # In the Render container, entrypoint.sh gives Lavalink a private PORT (2334)
+  # and puts nginx on Render's real PORT, so nginx can answer UptimeRobot's pings.
+  port: ${PORT:2333}
+  address: 0.0.0.0
+
+lavalink:
+  # youtube-source plugin. Lavalink downloads it from maven.lavalink.dev at startup
+  # (the filesystem is ephemeral on Render Free, so this happens on every cold start).
+  # Pinned to 1.18.2; set YOUTUBE_PLUGIN_VERSION in Render's Environment tab to
+  # upgrade without editing this file. Releases: github.com/lavalink-devs/youtube-source/releases
+  plugins:
+    - dependency: "dev.lavalink.youtube:youtube-plugin:${YOUTUBE_PLUGIN_VERSION:1.18.2}"
+      snapshot: false
+  pluginsDir: ./plugins
+
+  server:
+    # Required. Set LAVALINK_PASSWORD in Render's Environment tab; there is no default.
+    password: "${LAVALINK_PASSWORD}"
+    sources:
+      youtube: false # legacy built-in source OFF; the youtube-source plugin replaces it
+      bandcamp: true
+      soundcloud: true
+      twitch: true
+      vimeo: true
+      nico: false
+      http: true
+      local: false
+    bufferDurationMs: 400
+    frameBufferDurationMs: 5000
+    # Render Free gives Lavalink a fraction of a vCPU, so trade a little quality
+    # for much less CPU. Raise toward 10 on a bigger instance.
+    opusEncodingQuality: 5
+    resamplingQuality: LOW
+    trackStuckThresholdMs: 10000
+    useSeekGhosting: true
+    playerUpdateInterval: 5
+    soundcloudSearchEnabled: true
+    gc-warnings: true
+
+plugins:
+  youtube:
+    enabled: true
+    allowSearch: true
+    allowDirectVideoIds: true
+    allowDirectPlaylistIds: true
+    # Tried in order. MUSIC is search-only (ytmsearch:); the others can play.
+    # ANDROID_VR and TVHTML5_SIMPLY work without a poToken. WEB and WEBEMBEDDED
+    # mostly need a poToken from datacenter IPs, so they come last.
+    clients:
+      - MUSIC
+      - ANDROID_VR
+      - TVHTML5_SIMPLY
+      - WEB
+      - WEBEMBEDDED
+    # If YouTube answers "Sign in to confirm you're not a bot" from Render's IP,
+    # enable OAuth (burner Google account) or a poToken. Set these as Render
+    # env vars (Spring maps them onto this block) instead of editing this file:
+    #   PLUGINS_YOUTUBE_OAUTH_ENABLED=true
+    #   PLUGINS_YOUTUBE_OAUTH_REFRESHTOKEN=<token printed in the logs after first login>
+    # Do not add empty oauth/pot blocks here: an empty poToken is treated as set.
+
+metrics:
+  prometheus:
+    enabled: false
+
+sentry:
+  dsn: ""
+
+logging:
+  file:
+    path: ./logs/
+  level:
+    root: INFO
+    lavalink: INFO

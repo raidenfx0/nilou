@@ -1,0 +1,67 @@
+# Rendered by entrypoint.sh with envsubst. Only these variables are substituted:
+#   ${PUBLIC_PORT}            Render's $PORT (nginx listens here)
+#   ${LAVALINK_INTERNAL_PORT} private port Lavalink listens on
+#   ${LAVALINK_PASSWORD}      used only to authenticate the /healthz probe
+# nginx's own $variables are left alone.
+
+worker_processes 1;
+daemon off;
+pid /tmp/nginx.pid;
+error_log stderr warn;   # the 'stderr' keyword works as a non-root user; /dev/stderr does not
+
+events {
+  worker_connections 256;
+}
+
+http {
+  access_log off;          # UptimeRobot hits this every 5 minutes; don't spam the logs
+  server_tokens off;
+
+  client_body_temp_path /tmp/nginx-client-body;
+  proxy_temp_path       /tmp/nginx-proxy;
+  fastcgi_temp_path     /tmp/nginx-fastcgi;
+  uwsgi_temp_path       /tmp/nginx-uwsgi;
+  scgi_temp_path        /tmp/nginx-scgi;
+
+  map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+  }
+
+  server {
+    listen ${PUBLIC_PORT};
+
+    # 1) Liveness. Answered by nginx itself, so it is 200 as soon as the container
+    #    is up (even while the JVM is still booting). Use this as Render's
+    #    "Health Check Path" so a slow Lavalink boot never causes a restart loop.
+    location = / {
+      default_type text/plain;
+      return 200 "ok\n";
+    }
+
+    # 2) Readiness. Proxies to Lavalink's authenticated GET /version, so it is 200
+    #    only when Lavalink itself answers (502/504 otherwise). Point UptimeRobot
+    #    here to get alerted when Lavalink is down, not just nginx. The password
+    #    never leaves the container; clients only see the version string.
+    location = /healthz {
+      proxy_pass http://127.0.0.1:${LAVALINK_INTERNAL_PORT}/version;
+      proxy_set_header Authorization "${LAVALINK_PASSWORD}";
+      proxy_connect_timeout 3s;
+      proxy_read_timeout 10s;
+    }
+
+    # 3) Everything else (REST /v4/*, WebSocket /v4/websocket) goes to Lavalink.
+    location / {
+      proxy_pass http://127.0.0.1:${LAVALINK_INTERNAL_PORT};
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_upgrade;
+      proxy_buffering off;
+      # Lavalink sends a stats frame every 60 s, so a 1 h read timeout never fires
+      # on an idle but healthy socket.
+      proxy_read_timeout 3600s;
+      proxy_send_timeout 3600s;
+    }
+  }
+}

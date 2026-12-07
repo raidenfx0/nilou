@@ -80,6 +80,7 @@ import {
 import { createServer } from "http";
 import { Connectors } from "shoukaku";
 import { Kazagumo, Plugins } from "kazagumo";
+import { selfHostedNode, shoukakuOptions, superviseLavalink } from "./utils/lavalinkSupervisor.js";
 
 import { loadCommands } from "./handlers/commands.js";
 import { loadEvents } from "./handlers/events.js";
@@ -163,17 +164,19 @@ const client = new Client({
 });
 
 /**
- * Lavalink Configuration - Local node first, then public fallback
- * Priority: localhost (co-hosted) → public nodes (failover)
+ * Lavalink Configuration - self-hosted node first, then public fallback
+ * Priority: your Render Lavalink (LAVALINK_HOST) → public nodes (failover)
+ * Without LAVALINK_HOST it falls back to a Lavalink on localhost:2333, as before.
+ * See render-lavalink/README.md for the server and env vars.
  */
-const LOCAL_PASSWORD = process.env.LAVALINK_PASSWORD || "niloubot-lavalink-2026";
+const selfHosted = selfHostedNode() ?? {
+  name: "Nilou Local",
+  url: "localhost:2333",
+  auth: process.env.LAVALINK_PASSWORD || "niloubot-lavalink-2026",
+  secure: false,
+};
 const Nodes = [
-  {
-    name: "Nilou Local",
-    url: "localhost:2333",
-    auth: LOCAL_PASSWORD,
-    secure: false,
-  },
+  selfHosted,
   {
     name: "AjieDev",
     url: "lava-v4.ajieblogs.eu.org:80",
@@ -212,26 +215,13 @@ client.manager = new Kazagumo({
     const guild = client.guilds.cache.get(guildId);
     if (guild) guild.shard.send(payload);
   }
-}, new Connectors.DiscordJS(client), Nodes, {
-  reconnectTries: 5,
-  reconnectInterval: 5000,
-  moveOnDisconnect: true,
-  restTimeout: 60000,
-});
+}, new Connectors.DiscordJS(client), Nodes, shoukakuOptions(process.env, { preferNode: selfHosted.name }));
 
 // --- Lavalink Event Handling ---
-client.manager.shoukaku.on("ready", (name) => {
-  console.log(`✅ Lavalink Node "${name}" is connected and ready! 🌸`);
-});
-
-client.manager.shoukaku.on("error", (name, error) => {
-  console.error(`❌ Lavalink Node "${name}" encountered an error:`, error.message);
-});
-
-// IMPORTANT: This logs if a node gets disconnected
-client.manager.shoukaku.on("close", (name, code, reason) => {
-  console.warn(`⚠️ Lavalink Node "${name}" closed. Code: ${code}, Reason: ${reason || 'No reason'}`);
-});
+// Installs the error / reconnecting / close / ready / disconnect listeners plus
+// exponential-backoff reconnects, so a Lavalink restart or network drop never
+// crashes the bot or needs a redeploy. The self-hosted node is retried forever.
+superviseLavalink(client.manager.shoukaku, { persistent: [selfHosted.name] });
 
 client.manager.on("playerStart", async (player, track) => {
   const channel = client.channels.cache.get(player.textId);
