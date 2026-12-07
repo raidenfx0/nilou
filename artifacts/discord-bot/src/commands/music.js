@@ -316,6 +316,8 @@ export async function execute(interaction) {
           engine: type,
         });
 
+        console.log(`🔎 [Music] search "${query}" (engine=${type}, node=${player.shoukaku?.node?.name || "unknown"}) -> ${result?.tracks?.length || 0} tracks (${result?.type || result?.loadType || "none"})`);
+
         if (!result?.tracks?.length)
           return interaction.editReply("🌸 ✦ No melody found.");
 
@@ -354,9 +356,10 @@ export async function execute(interaction) {
           await player.play();
           updateVoiceStatus(player, client);
           await new Promise((r) => setTimeout(r, 800));
-          return interaction.editReply({
-            embeds: [createNowPlayingEmbed(player)],
-          });
+          const npEmbed = createNowPlayingEmbed(player);
+          return interaction.editReply(
+            npEmbed ? { embeds: [npEmbed] } : `🎵 ✦ Playing: **${track.title}**`,
+          );
         }
 
         return interaction.editReply({

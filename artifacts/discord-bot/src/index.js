@@ -165,18 +165,17 @@ const client = new Client({
 
 /**
  * Lavalink Configuration - self-hosted node first, then public fallback
- * Priority: your Render Lavalink (LAVALINK_HOST) → public nodes (failover)
- * Without LAVALINK_HOST it falls back to a Lavalink on localhost:2333, as before.
+ * Priority: your Render Lavalink (LAVALINK_HOST) alone → otherwise localhost + public fallbacks
  * See render-lavalink/README.md for the server and env vars.
  */
-const selfHosted = selfHostedNode() ?? {
+const remoteNode = selfHostedNode();
+const selfHosted = remoteNode ?? {
   name: "Nilou Local",
   url: "localhost:2333",
   auth: process.env.LAVALINK_PASSWORD || "niloubot-lavalink-2026",
   secure: false,
 };
-const Nodes = [
-  selfHosted,
+const publicNodes = [
   {
     name: "AjieDev",
     url: "lava-v4.ajieblogs.eu.org:80",
@@ -202,6 +201,7 @@ const Nodes = [
     secure: true,
   }
 ];
+const Nodes = remoteNode ? [remoteNode] : [selfHosted, ...publicNodes];
 
 /**
  * Initialize Kazagumo (Lavalink Wrapper)
@@ -224,6 +224,7 @@ client.manager = new Kazagumo({
 superviseLavalink(client.manager.shoukaku, { persistent: [selfHosted.name] });
 
 client.manager.on("playerStart", async (player, track) => {
+  console.log(`🎵 [Lavalink:${player?.shoukaku?.node?.name || "unknown"}] playerStart: "${track?.title}" in guild ${player?.guildId}`);
   const channel = client.channels.cache.get(player.textId);
   const guildId = player?.guildId;
   const requester = track?.requester;
