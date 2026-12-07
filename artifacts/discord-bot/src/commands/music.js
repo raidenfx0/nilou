@@ -9,20 +9,97 @@ import {
 import { NILOU_RED } from "../theme.js";
 import { getEmojiString } from "../utils/emojiCache.js";
 import { recordMusicPlay as dbRecordMusicPlay, getUserPlayStats, getGuildPlayStats } from "../db/index.js";
+import { clearIdleLeave, scheduleIdleLeave } from "../utils/musicSession.js";
+
+const LOOP_LABEL = { none: "Off", track: "Track", queue: "Queue" };
+export const QUEUE_PAGE_SIZE = 10;
+
+/** 83000 -> "1:23", 3723000 -> "1:02:03" */
+export function formatTime(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "0:00";
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const ss = String(total % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+export function progressBar(positionMs, lengthMs, size = 14) {
+  if (!lengthMs || lengthMs <= 0) return "";
+  const ratio = Math.min(Math.max(positionMs / lengthMs, 0), 1);
+  const marker = Math.min(Math.round(ratio * (size - 1)), size - 1);
+  return Array.from({ length: size }, (_, i) => (i === marker ? "🔘" : "▬")).join("");
+}
 
 /**
- * Compact one-line Now Performing embed used by music interactions.
+ * Now Performing card: title, artist, progress, requester, loop/autoplay state
+ * and thumbnail. `title`/`artist` let callers pass enriched metadata.
  */
-export function createNowPlayingEmbed(player) {
-  const track = player.queue.current;
+export function createNowPlayingEmbed(player, track = player?.queue?.current, { title, artist, progress = true } = {}) {
   if (!track) return null;
+  const name = title || track.title;
+  const by = artist || track.author || "Unknown";
+  const link = track.uri ? `[${name}](${track.uri})` : name;
+  const length = track.length || 0;
 
-  return new EmbedBuilder()
+  let timeline = "";
+  if (track.isStream) timeline = "🔴 **LIVE**";
+  else if (length > 0) {
+    timeline = progress
+      ? `\`${formatTime(player.position)}\` ${progressBar(player.position, length)} \`${formatTime(length)}\``
+      : `\`${formatTime(length)}\``;
+  }
+
+  const embed = new EmbedBuilder()
     .setColor(NILOU_RED)
     .setTitle("🌸 Now Performing")
-    .setDescription(
-      `**[${track.title}](${track.uri})** — ${track.author || "Unknown"} · requested by ${track.requester?.username || "Audience"}`,
+    .setDescription(`**${link}** — ${by}${timeline ? `\n${timeline}` : ""}`)
+    .addFields(
+      { name: "Requested by", value: track.requester?.username || "Audience", inline: true },
+      { name: "Loop", value: LOOP_LABEL[player.loop] ?? "Off", inline: true },
+      { name: "Autoplay", value: player.data?.get("autoplay") ? "On" : "Off", inline: true },
     );
+  if (track.thumbnail) embed.setThumbnail(track.thumbnail);
+  return embed;
+}
+
+/** Button row for the now-playing card. Clicks are handled in utils/musicControls.js. */
+export function createPlayerControls(player) {
+  const loop = player.loop ?? "none";
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("mp:toggle").setEmoji(player.paused ? "▶️" : "⏸️").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("mp:skip").setEmoji("⏭️").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId("mp:loop")
+      .setEmoji(loop === "track" ? "🔂" : "🔁")
+      .setStyle(loop === "none" ? ButtonStyle.Secondary : ButtonStyle.Success),
+    new ButtonBuilder().setCustomId("mp:queue").setEmoji("📜").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId("mp:stop").setEmoji("⏹️").setStyle(ButtonStyle.Danger),
+  );
+}
+
+/** One page of the queue, with per-track and total durations. */
+export function buildQueueEmbed(player, guildName, page = 0) {
+  const tracks = [...player.queue]; // plain array: avoids KazagumoQueue's species constructor in slice()
+  const current = player.queue.current;
+  const totalPages = Math.max(1, Math.ceil(tracks.length / QUEUE_PAGE_SIZE));
+  const p = Math.min(Math.max(page, 0), totalPages - 1);
+  const start = p * QUEUE_PAGE_SIZE;
+
+  const list = tracks
+    .slice(start, start + QUEUE_PAGE_SIZE)
+    .map((t, i) => `\`${start + i + 1}.\` **${t.title.substring(0, 45)}** \`${t.isStream ? "LIVE" : formatTime(t.length)}\`\n└ *${t.author || "Unknown"}*`)
+    .join("\n\n");
+  const totalMs = tracks.reduce((n, t) => n + (t.isStream ? 0 : t.length || 0), 0);
+
+  const embed = new EmbedBuilder()
+    .setColor(NILOU_RED)
+    .setTitle(`📜 ✦ Theater Program: ${guildName}`)
+    .setDescription(
+      `**Performing:**\n${current ? `**${current.title}**` : "None"}\n\n**Upcoming:**\n${list || "_No more acts..._"}`,
+    )
+    .setFooter({ text: `Page ${p + 1} of ${totalPages} · ${tracks.length} queued · ${formatTime(totalMs)} total` });
+  return { embed, totalPages, page: p };
 }
 
 /**
@@ -238,7 +315,7 @@ export async function execute(interaction) {
     });
 
   const subcommand = options.getSubcommand();
-  if (!voiceChannel && !["queue", "nowplaying"].includes(subcommand)) {
+  if (!voiceChannel && !["queue", "nowplaying", "stats", "toptracks"].includes(subcommand)) {
     return interaction.reply({
       content: "🌸 ✦ Please join a voice channel first!",
       ephemeral: true,
@@ -276,6 +353,14 @@ export async function execute(interaction) {
       );
     }
 
+    // Only people in the bot's voice channel may steer the performance.
+    const infoOnly = ["queue", "nowplaying", "stats", "toptracks"];
+    if (player?.voiceId && voiceChannel && !infoOnly.includes(subcommand) && voiceChannel.id !== player.voiceId) {
+      return interaction.editReply(
+        `🌸 ✦ I'm performing in <#${player.voiceId}>. Join that channel to control the music!`,
+      );
+    }
+
     switch (subcommand) {
       case "join": {
         if (!player) {
@@ -293,13 +378,8 @@ export async function execute(interaction) {
 
       case "play":
       case "insert": {
-        let query = options.getString("query");
-        let type = options.getString("type") || "youtube_music";
-
-        // Spotify search via lavasrc requires credentials; fallback gracefully
-        if (type === "spsearch" && (!process.env.SPOTIFY_CLIENT_ID || !process.env.SPOTIFY_CLIENT_SECRET)) {
-          type = "youtube_music";
-        }
+        const query = options.getString("query");
+        const type = options.getString("type") || "youtube_music";
 
         if (!player) {
           player = await manager.createPlayer({
@@ -311,10 +391,19 @@ export async function execute(interaction) {
           });
         }
 
-        const result = await manager.search(query, {
-          requester: member.user,
-          engine: type,
-        });
+        // Kazagumo only understands youtube / youtube_music / soundcloud as `engine`
+        // (anything else silently became a YouTube search), so Spotify via LavaSrc
+        // has to be requested with a raw search prefix instead.
+        let result = await manager.search(
+          query,
+          type === "spsearch"
+            ? { requester: member.user, source: "spsearch:" }
+            : { requester: member.user, engine: type },
+        );
+        if (!result?.tracks?.length && type === "spsearch") {
+          // The connected Lavalink node may not have LavaSrc - fall back rather than fail.
+          result = await manager.search(query, { requester: member.user, engine: "youtube_music" });
+        }
 
         console.log(`🔎 [Music] search "${query}" (engine=${type}, node=${player.shoukaku?.node?.name || "unknown"}) -> ${result?.tracks?.length || 0} tracks (${result?.type || result?.loadType || "none"})`);
 
@@ -355,11 +444,14 @@ export async function execute(interaction) {
         if (isStarting) {
           await player.play();
           updateVoiceStatus(player, client);
-          await new Promise((r) => setTimeout(r, 800));
-          const npEmbed = createNowPlayingEmbed(player);
-          return interaction.editReply(
-            npEmbed ? { embeds: [npEmbed] } : `🎵 ✦ Playing: **${track.title}**`,
-          );
+          // The rich Now Performing card (with controls) is posted by the playerStart handler.
+          return interaction.editReply({
+            embeds: [
+              new EmbedBuilder()
+                .setColor(NILOU_RED)
+                .setDescription(`🎵 ✦ Starting: **[${track.title}](${track.uri})**`),
+            ],
+          });
         }
 
         return interaction.editReply({
@@ -477,12 +569,14 @@ export async function execute(interaction) {
         const seconds = options.getInteger("seconds");
         const track = player.queue.current;
         if (!track) return interaction.editReply("🌸 ✦ Nothing is playing.");
-        const ms = seconds * 1000;
-        if (ms > track.duration)
+        if (track.isStream || track.isSeekable === false)
+          return interaction.editReply("🌸 ✦ This melody can't be seeked.");
+        const ms = Math.max(0, seconds) * 1000;
+        if (ms >= (track.length ?? 0))
           return interaction.editReply(
             "🌸 ✦ You cannot seek past the end of the melody!",
           );
-        player.seek(ms);
+        await player.seek(ms);
         return interaction.editReply({
           embeds: [
             new EmbedBuilder()
@@ -503,6 +597,7 @@ export async function execute(interaction) {
                 .setColor(NILOU_RED)
                 .setDescription("🌸 ✦ Stage is silent."),
           ],
+          components: embed ? [createPlayerControls(player)] : [],
         });
       }
 
@@ -513,27 +608,8 @@ export async function execute(interaction) {
           return interaction.editReply("🌸 ✦ Program is empty.");
 
         let page = 0;
-        const pageSize = 10;
-        const totalPages = Math.ceil(tracks.length / pageSize) || 1;
-
-        const generateEmbed = (p) => {
-          const start = p * pageSize;
-          const end = start + pageSize;
-          const qList = tracks
-            .slice(start, end)
-            .map(
-              (t, i) =>
-                `\`${start + i + 1}.\` **${t.title.substring(0, 45)}**\n└ *${t.author}*`,
-            )
-            .join("\n\n");
-          return new EmbedBuilder()
-            .setColor(NILOU_RED)
-            .setTitle(`📜 ✦ Theater Program: ${guild.name}`)
-            .setDescription(
-              `**Performing:**\n${current ? `**${current.title}**` : "None"}\n\n**Upcoming:**\n${qList || "_No more acts..._"}`,
-            )
-            .setFooter({ text: `Page ${p + 1} of ${totalPages}` });
-        };
+        const { embed: firstEmbed, totalPages } = buildQueueEmbed(player, guild.name, 0);
+        const generateEmbed = (p) => buildQueueEmbed(player, guild.name, p).embed;
 
         const row = new ActionRowBuilder().addComponents(
           new ButtonBuilder()
@@ -559,7 +635,7 @@ export async function execute(interaction) {
         );
 
         const msg = await interaction.editReply({
-          embeds: [generateEmbed(0)],
+          embeds: [firstEmbed],
           components: totalPages > 1 ? [row] : [],
         });
         if (totalPages <= 1) return;
@@ -599,10 +675,11 @@ export async function execute(interaction) {
       }
 
       case "previous": {
-        const prev = player.queue.previous;
+        // queue.previous is a list (most recent first); take only the latest one.
+        const prev = player.getPrevious(true);
         if (!prev)
           return interaction.editReply("🌸 ✦ No previous melody found.");
-        player.queue.add(prev, 0);
+        player.queue.unshift(prev);
         player.skip();
         return interaction.editReply({
           embeds: [
@@ -694,7 +771,8 @@ export async function execute(interaction) {
       case "247": {
         const current = player.data.get("247") || false;
         player.data.set("247", !current);
-        player.stayOn = !current;
+        if (!current) clearIdleLeave(player);
+        else if (!player.playing && !player.queue.current) scheduleIdleLeave(client, player);
         return interaction.editReply({
           embeds: [
             new EmbedBuilder()
