@@ -185,6 +185,17 @@ export function createScrobbler(overrides = {}) {
   // ── player hooks ─────────────────────────────────────────────────────────
 
   async function onTrackStart(player, track) {
+    // The same track starting again while its play is still open means Lavalink
+    // resumed or moved it (node restart, session resume, player move) - it is not a
+    // new listen. Keep the original start time and listen time, don't resend
+    // now-playing, and re-baseline the position on the next update.
+    const open = player.data.get(STATE_KEY);
+    if (open && open.track === track) {
+      open.lastPos = null;
+      open.lastWall = now();
+      return;
+    }
+
     const state = {
       track,
       userId: track?.requester?.id ?? null,
@@ -231,6 +242,11 @@ export function createScrobbler(overrides = {}) {
 
     const wall = now();
     const pos = player.position ?? 0;
+    if (state.lastPos == null) { // first update after a resume: just take a new baseline
+      state.lastPos = pos;
+      state.lastWall = wall;
+      return;
+    }
     const wallDelta = wall - state.lastWall;
     const posDelta = pos - state.lastPos;
     state.lastWall = wall;

@@ -248,6 +248,43 @@ test("scrobbles once, as soon as the threshold is reached, stamped with the STAR
   assert.equal(h.calls.scrobble.length, 1, "never submitted twice");
 });
 
+test("Lavalink resuming/moving the same play (a second playerStart for the same track) does not double-scrobble or reset the clock", async () => {
+  const h = harness();
+  const t = h.track();
+  await h.scrobbler.onTrackStart(h.player, t);
+  for (let i = 0; i < 10; i++) h.advance(5_000);            // 50s listened
+
+  // Node restarted / session resumed: the library re-sends the SAME track -> playerStart fires again.
+  h.setClock(1_000_000 + 50_000 + 20_000);                  // 20s of downtime
+  h.player.position = 50_000;
+  await h.scrobbler.onTrackStart(h.player, t);
+  assert.equal(h.calls.nowPlaying.length, 1, "now-playing is not re-sent for the same play");
+
+  for (let i = 0; i < 12; i++) h.advance(5_000);            // keeps counting: well past the 100s needed
+  await tick();
+  for (let i = 0; i < 10; i++) h.advance(5_000);
+  h.scrobbler.onTrackEnd(h.player);
+  await tick();
+  assert.equal(h.calls.scrobble.length, 1, "exactly one scrobble for one listen");
+  assert.equal(h.calls.scrobble[0].entries[0].timestamp, 1000, "keeps the ORIGINAL start time");
+});
+
+test("a genuinely new play of the same track (after it ended, e.g. loop) is a new scrobble", async () => {
+  const h = harness();
+  const t = h.track();
+  await h.scrobbler.onTrackStart(h.player, t);
+  for (let i = 0; i < 20; i++) h.advance(5_000);
+  h.scrobbler.onTrackEnd(h.player);
+  await tick();
+
+  h.player.position = 0;
+  await h.scrobbler.onTrackStart(h.player, t);              // same object, but the first play ended
+  for (let i = 0; i < 20; i++) h.advance(5_000);
+  await tick();
+  assert.equal(h.calls.scrobble.length, 2);
+  assert.notEqual(h.calls.scrobble[0].entries[0].timestamp, h.calls.scrobble[1].entries[0].timestamp);
+});
+
 test("paused time does not count", async () => {
   const h = harness();
   await h.scrobbler.onTrackStart(h.player, h.track());
