@@ -42,6 +42,10 @@ lavalink:
     playerUpdateInterval: 5
     soundcloudSearchEnabled: true
     gc-warnings: true
+    timeouts:
+      connectTimeoutMs: 10000
+      connectionRequestTimeoutMs: 10000
+      socketTimeoutMs: 20000
 
 plugins:
   youtube:
