@@ -50,6 +50,7 @@ plugins:
     allowDirectVideoIds: true
     allowDirectPlaylistIds: true
     clients:
+      - MUSIC
       - TV
       - ANDROID_VR
       - TVHTML5_SIMPLY
