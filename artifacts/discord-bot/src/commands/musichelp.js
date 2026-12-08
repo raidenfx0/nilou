@@ -108,9 +108,9 @@ export async function execute(interaction) {
           "`/music stop` — End the performance\n" +
           "`/music skip` — Next melody\n" +
           "`/music previous` — Last melody\n" +
-          "`/music seek seconds: 0` — Restart the track\n" +
+          "`/music seek seconds: 0` — Jump to a point in the track (0 restarts it)\n" +
           "`/music skipto <index>` — Jump to a specific song\n" +
-          "`/music forward` • `/music backward` — Shift time";
+          "*Tip: the Now Performing card has ⏯ ⏭ 🔁 📜 ⏹ buttons for quick control.*";
         break;
 
       case 'm_queue':
@@ -120,7 +120,6 @@ export async function execute(interaction) {
           "`/music nowplaying` — Current song details\n" +
           "`/music shuffle` — Mix the program\n" +
           "`/music move` — Change song order\n" +
-          "`/music swap` — Swap two song positions\n" +
           "`/music remove` — Remove from program\n" +
           "`/music clear` — Empty the upcoming list";
         break;
@@ -129,21 +128,22 @@ export async function execute(interaction) {
         title = "⚙️ Audio & Stage Settings";
         list = 
           "`/music volume <%>` — Adjust stage sound\n" +
-          "`/music autoplay` — Automatic discovery\n" +
-          "`/music 247` — Stay on stage forever\n" +
-          "`/music repeat <mode>` — Loop song or queue";
+          "`/music autoplay` — When the program ends, queue similar songs (uses Last.fm when available)\n" +
+          "`/music 247` — Stay on stage forever (otherwise I leave after 3 idle minutes)\n" +
+          "`/music loop <mode>` — Loop the song or the queue";
         break;
 
       case 'm_scrobble':
         title = "🎵 Scrobbling & Spotify";
         list = 
-          "`/connect` — Link your Last.fm or Spotify account\n" +
-          "`/scrobble on` — Enable Last.fm scrobbling (per-server)\n" +
-          "`/scrobble off` — Disable scrobbling\n" +
+          "`/connect` — Link your Last.fm account\n" +
+          "`/scrobble on` / `off` — Turn your scrobbling on or off (saved, works on every server)\n" +
+          "`/scrobble status` — See whether you're linked and scrobbling\n" +
+          "*Only tracks you request are scrobbled, and only while you're in the voice channel.*\n" +
           "`/nowplaying` — Rich now-playing card with album art\n" +
           "`/fm` — View your Last.fm profile stats\n" +
           "`/fmrecent` — Show your recently scrobbled tracks\n" +
-          "`/music play` — Use source `Spotify` for Spotify tracks!";
+          "`/music play` — Source `Spotify` searches Spotify when the Lavalink node supports it, otherwise falls back to YouTube Music";
         break;
     }
 

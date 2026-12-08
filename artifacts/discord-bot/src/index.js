@@ -129,7 +129,11 @@ import {
   handleModmailCloseButton,
   getModmailDashboardConfig,
 } from "./commands/modmail.js";
-import { updateVoiceStatus } from "./commands/music.js";
+import { updateVoiceStatus, createNowPlayingEmbed, createPlayerControls } from "./commands/music.js";
+import { scrobbler } from "./utils/scrobbler.js";
+import { LASTFM_BUTTON_IDS, handleLastFmButton } from "./utils/lastfmLink.js";
+import { MUSIC_BUTTON_PREFIX, handleMusicButton } from "./utils/musicControls.js";
+import { queueAutoplayTrack, scheduleIdleLeave, clearIdleLeave } from "./utils/musicSession.js";
 import {
   hydrateStore,
   upsertTrigger,
@@ -217,6 +221,8 @@ client.manager = new Kazagumo({
   }
 }, new Connectors.DiscordJS(client), Nodes, shoukakuOptions(process.env, { preferNode: selfHosted.name }));
 
+scrobbler.setClient(client);
+
 // --- Lavalink Event Handling ---
 // Installs the error / reconnecting / close / ready / disconnect listeners plus
 // exponential-backoff reconnects, so a Lavalink restart or network drop never
@@ -225,6 +231,12 @@ superviseLavalink(client.manager.shoukaku, { persistent: [selfHosted.name] });
 
 client.manager.on("playerStart", async (player, track) => {
   console.log(`🎵 [Lavalink:${player?.shoukaku?.node?.name || "unknown"}] playerStart: "${track?.title}" in guild ${player?.guildId}`);
+  // Start the Last.fm tracker first so the scrobble timestamp is the real start time.
+  scrobbler.onTrackStart(player, track).catch((err) =>
+    console.error("❌ Scrobbler start failed:", err?.message || err));
+  clearIdleLeave(player);
+  player.data.set("_autoplayTries", 0);
+
   const channel = client.channels.cache.get(player.textId);
   const guildId = player?.guildId;
   const requester = track?.requester;
@@ -253,16 +265,8 @@ client.manager.on("playerStart", async (player, track) => {
   }
 
   if (channel) {
-    const { EmbedBuilder } = await import("discord.js");
-    const { NILOU_RED } = await import("./theme.js");
-    const np = new EmbedBuilder()
-      .setColor(NILOU_RED)
-      .setTitle("🌸 ✦ Now Performing")
-      .setDescription(
-        `**${embedTitle}** — ${embedArtist} · requested by ${requester?.username || "Audience"}`
-      )
-      .setURL(track.uri || null);
-    channel.send({ embeds: [np] }).catch(() => {});
+    const np = createNowPlayingEmbed(player, track, { title: embedTitle, artist: embedArtist, progress: false });
+    channel.send({ embeds: [np], components: [createPlayerControls(player)] }).catch(() => {});
   }
 
   // VC status
@@ -273,79 +277,39 @@ client.manager.on("playerStart", async (player, track) => {
     recordMusicPlay(requesterId, guildId, track.title, track.uri, track.author, track.duration || track.length)
       .catch(err => console.error("❌ Music play record failed:", err.message));
   }
+});
 
-  // Last.fm nowPlaying
-  if (requesterId) {
+// Lavalink sends a player update every few seconds; the scrobbler uses it to measure listen time.
+client.manager.on("playerUpdate", (player) => scrobbler.onPlayerUpdate(player));
+
+client.manager.on("playerEnd", (player) => {
+  updateVoiceStatus(player, client, true);
+  scrobbler.onTrackEnd(player);
+});
+
+client.manager.on("playerEmpty", async (player) => {
+  updateVoiceStatus(player, client, true);
+
+  if (player.data.get("autoplay")) {
+    // Give up after a few attempts that never reach playerStart (e.g. nodes down),
+    // otherwise autoplay would hammer Last.fm and Lavalink in a loop.
+    const tries = (player.data.get("_autoplayTries") ?? 0) + 1;
+    player.data.set("_autoplayTries", tries);
     try {
-      const { getMusicConnection } = await import("./db/index.js");
-      const { updateNowPlaying, isConfigured } = await import("./utils/lastfm.js");
-      const { getScrobbleState } = await import("./commands/scrobble.js");
-      if (!isConfigured()) return;
-      const conn = await getMusicConnection(requesterId);
-      if (conn?.lastfm_session_key && getScrobbleState(guildId).enabled) {
-        await updateNowPlaying(conn.lastfm_session_key, track.title, track.author || "Unknown", "", track.duration || track.length || 0);
-      }
-    } catch (e) {
-      // non-fatal
+      if (tries <= 3 && await queueAutoplayTrack(client, player)) return;
+      client.channels.cache.get(player.textId)
+        ?.send("🌸 ✦ Autoplay couldn't find anything new to perform.")
+        .catch(() => {});
+    } catch (err) {
+      console.error("❌ Autoplay failed:", err?.message || err);
     }
   }
 
-  // Store start time for scrobble threshold
-  player.data.set("_scrobbleStart", Date.now());
+  scheduleIdleLeave(client, player);
 });
 
-client.manager.on("playerEnd", async (player, track) => {
-  updateVoiceStatus(player, client, true);
+client.manager.on("playerDestroy", (player) => clearIdleLeave(player));
 
-  // Scrobble to Last.fm if played long enough
-  const start = player.data.get("_scrobbleStart");
-  const duration = track?.duration || track?.length || 0;
-  if (start && duration) {
-    const played = Date.now() - start;
-    // Last.fm requires tracks longer than 30 seconds and either half the
-    // track or four minutes played, whichever comes first.
-    const threshold = Math.min(240000, Math.floor(duration * 0.5));
-    if (duration > 30000 && played >= threshold) {
-      const requesterId = track?.requester?.id;
-      const guildId = player?.guildId;
-      if (requesterId && guildId) {
-        try {
-          const { getMusicConnection } = await import("./db/index.js");
-          const { scrobble, isConfigured } = await import("./utils/lastfm.js");
-          const { getScrobbleState } = await import("./commands/scrobble.js");
-          if (!isConfigured()) return;
-          const conn = await getMusicConnection(requesterId);
-          const state = getScrobbleState(guildId);
-          if (conn?.lastfm_session_key && state.enabled) {
-            await scrobble(conn.lastfm_session_key, track.title, track.author || "Unknown", "", duration);
-            // Post to summary channel if configured
-            if (state.channelId) {
-              const summaryChannel = client.channels.cache.get(state.channelId);
-              if (summaryChannel) {
-                const { EmbedBuilder } = await import("discord.js");
-                const { NILOU_RED } = await import("./theme.js");
-                summaryChannel.send({
-                  embeds: [
-                    new EmbedBuilder()
-                      .setColor(NILOU_RED)
-                      .setDescription(`🎵 **${track.requester?.username || "Someone"}** scrobbled **${track.title}** to Last.fm`)
-                  ]
-                }).catch(() => {});
-              }
-            }
-          }
-        } catch (e) {
-          // non-fatal
-        }
-      }
-    }
-  }
-  player.data.delete("_scrobbleStart");
-});
-
-client.manager.on("playerEmpty", (player) => {
-  updateVoiceStatus(player, client, true);
-});
 
 // Keep source/playback failures visible. A playerStart event only means that
 // Kazagumo accepted the track; it does not guarantee that an audio stream was
@@ -453,6 +417,7 @@ client.once(Events.ClientReady, async (readyClient) => {
   restoreGiveawayTimers(readyClient);
   await startTheaterDropScheduler(readyClient);
   botStats.startTime = Date.now();
+  scrobbler.startRetryLoop();
 
   // Cache custom emojis from the main server
   const { initEmojiCache } = await import("./utils/emojiCache.js");
@@ -599,12 +564,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    if (id === "connect_lastfm") {
-      const url = (await import("./utils/lastfm.js")).getAuthUrl();
-      await interaction.reply({
-        content: `🎵 To connect Last.fm, visit this link and authorize the bot:\n**${url}**\n\nAfter authorizing, use **/scrobble on** to enable scrobbling.`,
-        ephemeral: true,
-      });
+    if (LASTFM_BUTTON_IDS.includes(id) || id.startsWith(MUSIC_BUTTON_PREFIX)) {
+      try {
+        if (id.startsWith(MUSIC_BUTTON_PREFIX)) await handleMusicButton(interaction);
+        else await handleLastFmButton(interaction);
+      } catch (err) {
+        console.error(`❌ Button "${id}" failed:`, err?.stack || err);
+        const msg = { content: "❌ Something went wrong with that button.", ephemeral: true };
+        if (interaction.deferred || interaction.replied) await interaction.followUp(msg).catch(() => {});
+        else await interaction.reply(msg).catch(() => {});
+      }
       return;
     }
 

@@ -509,6 +509,30 @@ export async function ensureTables() {
     )
   `).catch(() => {});
 
+  // Last.fm: per-user opt-in (persisted, survives restarts), a retry cache for
+  // scrobbles that could not be delivered, and the optional per-server summary channel.
+  await pool.query(`
+    ALTER TABLE music_connections
+      ADD COLUMN IF NOT EXISTS scrobble_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+    CREATE TABLE IF NOT EXISTS lastfm_scrobble_queue (
+      id BIGSERIAL PRIMARY KEY,
+      user_id VARCHAR(50) NOT NULL,
+      artist TEXT NOT NULL,
+      track TEXT NOT NULL,
+      album TEXT,
+      duration INTEGER,
+      played_at BIGINT NOT NULL,
+      chosen_by_user BOOLEAN NOT NULL DEFAULT TRUE,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_lastfm_queue_user ON lastfm_scrobble_queue (user_id, played_at);
+    CREATE TABLE IF NOT EXISTS lastfm_summary_channels (
+      guild_id VARCHAR(50) PRIMARY KEY,
+      channel_id VARCHAR(50) NOT NULL
+    );
+  `).catch((err) => console.error("❌ Last.fm table migration failed:", err.message));
+
   // Giveaway configuration was added after the original table. Keep this
   // migration additive so existing giveaways remain usable.
   await pool.query(`
@@ -599,6 +623,70 @@ export async function getMusicConnectionsForUsers(userIds) {
     [userIds]
   );
   return r.rows;
+}
+
+// ─── Last.fm: connection state, retry cache, summary channel ────────────────
+
+export async function clearLastFmConnection(userId) {
+  await pool.query(
+    "UPDATE music_connections SET lastfm_username=NULL, lastfm_session_key=NULL WHERE user_id=$1",
+    [userId]
+  );
+}
+export async function setScrobbleEnabled(userId, enabled) {
+  await pool.query(
+    `INSERT INTO music_connections (user_id, scrobble_enabled) VALUES ($1,$2)
+     ON CONFLICT (user_id) DO UPDATE SET scrobble_enabled=$2`,
+    [userId, enabled]
+  );
+}
+export async function enqueueScrobble(userId, e) {
+  await pool.query(
+    `INSERT INTO lastfm_scrobble_queue (user_id, artist, track, album, duration, played_at, chosen_by_user)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+    [userId, e.artist, e.track, e.album || null, e.duration ? Math.round(e.duration) : null, e.timestamp, e.chosenByUser !== false]
+  );
+}
+/** Oldest first - Last.fm wants scrobbles delivered in order. */
+export async function getQueuedScrobbles(userId, limit = 50) {
+  const r = await pool.query(
+    "SELECT * FROM lastfm_scrobble_queue WHERE user_id=$1 ORDER BY played_at ASC, id ASC LIMIT $2",
+    [userId, limit]
+  );
+  return r.rows;
+}
+export async function deleteQueuedScrobbles(ids) {
+  if (!ids?.length) return;
+  await pool.query("DELETE FROM lastfm_scrobble_queue WHERE id = ANY($1)", [ids]);
+}
+/** Last.fm rejects scrobbles older than 14 days, so there is no point keeping them. */
+export async function pruneStaleQueuedScrobbles(maxAgeSeconds = 13 * 24 * 3600) {
+  const cutoff = Math.floor(Date.now() / 1000) - maxAgeSeconds;
+  await pool.query("DELETE FROM lastfm_scrobble_queue WHERE played_at < $1", [cutoff]);
+}
+export async function getUsersWithQueuedScrobbles() {
+  const r = await pool.query(
+    `SELECT DISTINCT q.user_id, c.lastfm_session_key
+       FROM lastfm_scrobble_queue q
+       JOIN music_connections c ON c.user_id = q.user_id
+      WHERE c.lastfm_session_key IS NOT NULL`
+  );
+  return r.rows;
+}
+export async function getScrobbleSummaryChannel(guildId) {
+  const r = await pool.query("SELECT channel_id FROM lastfm_summary_channels WHERE guild_id=$1", [guildId]);
+  return r.rows[0]?.channel_id || null;
+}
+export async function setScrobbleSummaryChannel(guildId, channelId) {
+  if (!channelId) {
+    await pool.query("DELETE FROM lastfm_summary_channels WHERE guild_id=$1", [guildId]);
+    return;
+  }
+  await pool.query(
+    `INSERT INTO lastfm_summary_channels (guild_id, channel_id) VALUES ($1,$2)
+     ON CONFLICT (guild_id) DO UPDATE SET channel_id=$2`,
+    [guildId, channelId]
+  );
 }
 
 export async function getCountingSaves(guildId, userId) {
