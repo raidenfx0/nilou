@@ -8,6 +8,8 @@ import {
 } from "discord.js";
 import { NILOU_RED } from "../theme.js";
 import { getEmojiString } from "../utils/emojiCache.js";
+import { explainEmptySearch } from "../utils/lavalinkSupervisor.js";
+import { youtubeFallbackQuery } from "../utils/youtubeFallback.js";
 import { recordMusicPlay as dbRecordMusicPlay, getUserPlayStats, getGuildPlayStats } from "../db/index.js";
 import { clearIdleLeave, scheduleIdleLeave } from "../utils/musicSession.js";
 
@@ -391,6 +393,9 @@ export async function execute(interaction) {
           });
         }
 
+        let usedQuery = query;
+        let usedType = type;
+
         // Kazagumo only understands youtube / youtube_music / soundcloud as `engine`
         // (anything else silently became a YouTube search), so Spotify via LavaSrc
         // has to be requested with a raw search prefix instead.
@@ -402,13 +407,34 @@ export async function execute(interaction) {
         );
         if (!result?.tracks?.length && type === "spsearch") {
           // The connected Lavalink node may not have LavaSrc - fall back rather than fail.
-          result = await manager.search(query, { requester: member.user, engine: "youtube_music" });
+          usedType = "youtube_music";
+          result = await manager.search(query, { requester: member.user, engine: usedType });
         }
 
         console.log(`🔎 [Music] search "${query}" (engine=${type}, node=${player.shoukaku?.node?.name || "unknown"}) -> ${result?.tracks?.length || 0} tracks (${result?.type || result?.loadType || "none"})`);
 
-        if (!result?.tracks?.length)
+        if (!result?.tracks?.length) {
+          // A pasted YouTube link can fail (YouTube answers a datacenter IP with 403 when
+          // Lavalink reads the video) while a text search still works. Log why, then
+          // search for the video's title instead.
+          const fallback = await youtubeFallbackQuery(query);
+          if (fallback) {
+            explainEmptySearch(player.shoukaku?.node, query, type);
+            usedQuery = fallback;
+            usedType = "youtube_music";
+            result = await manager.search(fallback, {
+              requester: member.user,
+              engine: usedType,
+            });
+            console.log(`🔁 [Music] YouTube link could not be loaded; searched "${fallback}" instead (engine=${usedType}) -> ${result?.tracks?.length || 0} tracks`);
+          }
+        }
+
+        if (!result?.tracks?.length) {
+          // Logs Lavalink's real loadType / error (e.g. YouTube blocking) to the bot console.
+          explainEmptySearch(player.shoukaku?.node, usedQuery, usedType);
           return interaction.editReply("🌸 ✦ No melody found.");
+        }
 
         if (
           result.type === "PLAYLIST" ||

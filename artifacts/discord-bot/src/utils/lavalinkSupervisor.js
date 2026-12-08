@@ -218,3 +218,41 @@ export function superviseLavalink(shoukaku, opts = {}) {
     },
   };
 }
+
+const SEARCH_PREFIX = { youtube: "ytsearch:", youtube_music: "ytmsearch:", soundcloud: "scsearch:" };
+
+/**
+ * Call this when a search came back with 0 tracks. Kazagumo reports a failed load and
+ * an empty result the same way ("0 tracks"), so this asks Lavalink for the same
+ * identifier again and logs what it really said: `loadType` plus, for an error, the
+ * exception message (youtube-source lists every client's error, e.g. "Sign in to
+ * confirm you're not a bot"). Never throws; costs one extra request, only on failures.
+ *
+ *   if (!result?.tracks?.length) explainEmptySearch(player.shoukaku?.node, query, type);
+ *
+ * @param {import("shoukaku").Node | undefined} node
+ * @param {string} query   exactly what the user typed (a URL or search text)
+ * @param {string} engine  Kazagumo engine name, e.g. "youtube_music", "youtube", "soundcloud"
+ */
+export async function explainEmptySearch(node, query, engine, log = console) {
+  if (!node?.rest?.resolve) return;
+  const identifier = /^https?:\/\//i.test(query) ? query : `${SEARCH_PREFIX[engine] ?? `${engine}:`}${query}`;
+  try {
+    const res = await node.rest.resolve(identifier);
+    if (!res) {
+      log.warn(`[Lavalink:${node.name}] "${identifier}" -> no response from Lavalink`);
+    } else if (res.loadType === "error") {
+      const d = res.data ?? {};
+      log.warn(`[Lavalink:${node.name}] "${identifier}" -> ERROR (${d.severity}): ${d.message}${d.cause ? ` | cause: ${d.cause}` : ""}`);
+      // youtube-source puts each client's failure in the stack trace as "Client [WEB] failed: ..."
+      const lines = String(d.causeStackTrace ?? "").split("\n").map((l) => l.trim());
+      for (const line of lines.filter((l) => /^Client \[/.test(l) || /^Caused by:/.test(l)).slice(0, 8)) {
+        log.warn(`[Lavalink:${node.name}]    ${line.slice(0, 220)}`);
+      }
+    } else {
+      log.warn(`[Lavalink:${node.name}] "${identifier}" -> ${res.loadType} (Lavalink reported no error, just nothing found)`);
+    }
+  } catch (error) {
+    log.warn(`[Lavalink:${node.name}] "${identifier}" -> request failed: ${error?.message ?? error}`);
+  }
+}

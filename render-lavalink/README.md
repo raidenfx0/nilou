@@ -149,6 +149,32 @@ not a bot". The config lists clients that work without a poToken first (`ANDROID
 With OAuth enabled, Lavalink contacts YouTube at startup, so a YouTube outage at boot can delay
 startup. See https://github.com/lavalink-devs/youtube-source for poToken and other options.
 
+### Keep both `MUSIC` and `TV` in the clients list
+
+Each youtube-source client does a different job, so the list in `application.yml` needs both:
+
+| Client | Can do | Why it must stay |
+| --- | --- | --- |
+| `MUSIC` | search only | The only client behind `ytmsearch:`. The bot's default engine is YouTube Music, so without it **every default search returns 0 tracks**. |
+| `TV` | playback only, and the only client that supports OAuth | OAuth does nothing unless `TV` is listed (Lavalink warns "OAuth has been enabled without registering any OAuth-compatible clients"). It has no search or video metadata, so it cannot replace `MUSIC`. |
+| `ANDROID_VR`, `TVHTML5_SIMPLY`, `WEB`, `WEBEMBEDDED` | search/metadata and playback, no OAuth | Cover plain `ytsearch:` and direct video/playlist links. |
+
+### Reading "0 tracks"
+
+The bot cannot tell "YouTube blocked us" from "nothing matched". When `/music play` finds
+nothing, it asks Lavalink why and prints the answer to the bot's console:
+
+```
+[Lavalink:render-lavalink] "ytmsearch:lofi beats" -> ERROR (SUSPICIOUS): Something went wrong...
+[Lavalink:render-lavalink]    Client [ANDROID_VR] failed: ...
+```
+
+- `-> ERROR` followed by `Client [X] failed: ...` lines: Lavalink reached YouTube and each
+  client was refused. That is blocking (sign-in or bot check). Finish the OAuth login above.
+- `-> empty (Lavalink reported no error, just nothing found)`: no listed client can handle that
+  request. For `ytmsearch:` this means `MUSIC` is missing from the clients list.
+- `-> request failed` / `no response`: the bot cannot reach Lavalink; see the connection logs.
+
 ## Upgrading
 
 - Lavalink: change `ARG LAVALINK_VERSION` in the `Dockerfile` (releases: github.com/lavalink-devs/Lavalink/releases).
@@ -179,4 +205,6 @@ startup. See https://github.com/lavalink-devs/youtube-source for poToken and oth
 | `/healthz` is 502 right after a deploy | Lavalink still booting |
 | Container restarts at startup with "LAVALINK_PASSWORD is not set" | Add the env var |
 | Tracks load but won't play from YouTube | See "YouTube blocking" |
+| `/music play` says "No melody found" / logs `0 tracks` for YouTube | Read the `[Lavalink:...] ... ->` line the bot now prints. `empty` = `MUSIC` missing from `clients`; `ERROR` = YouTube blocking, see "YouTube blocking" |
+| Lavalink logs "OAuth has been enabled without registering any OAuth-compatible clients" | Add `TV` to `clients` (keep `MUSIC` too) |
 | Bot logs `Unexpected server response: 401` | Passwords differ between the bot and the Lavalink service |

@@ -42,6 +42,8 @@ lavalink:
     playerUpdateInterval: 5
     soundcloudSearchEnabled: true
     gc-warnings: true
+    # Lavalink's default HTTP timeouts are 3 s, which is too tight for a 0.1 CPU instance
+    # (GC pauses alone can reach 1-2 s). Slow YouTube answers showed up as "Read timed out".
     timeouts:
       connectTimeoutMs: 10000
       connectionRequestTimeoutMs: 10000
@@ -53,6 +55,13 @@ plugins:
     allowSearch: true
     allowDirectVideoIds: true
     allowDirectPlaylistIds: true
+    # Tried in order. What each client can do (youtube-source README):
+    #   MUSIC                                      search only. It is the ONLY client behind ytmsearch:,
+    #                                              the bot's default "YouTube Music" engine. Keep it, or
+    #                                              every YouTube Music search returns 0 tracks.
+    #   TV                                         playback only, and the ONLY client that supports OAuth.
+    #                                              No search or video metadata. Needed for OAuth to work.
+    #   ANDROID_VR, TVHTML5_SIMPLY, WEB, WEBEMBEDDED   metadata + playback, no OAuth.
     clients:
       - MUSIC
       - TV
@@ -65,6 +74,7 @@ plugins:
     # env vars (Spring maps them onto this block) instead of editing this file:
     #   PLUGINS_YOUTUBE_OAUTH_ENABLED=true
     #   PLUGINS_YOUTUBE_OAUTH_REFRESHTOKEN=<token printed in the logs after first login>
+    # OAuth only takes effect for the TV client, so TV must stay in the list above.
     # Do not add empty oauth/pot blocks here: an empty poToken is treated as set.
 
 metrics:
