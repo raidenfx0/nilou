@@ -1,5 +1,6 @@
 // Logged-in screens: the server picker and the per-server settings.
 import { api, ApiError, h, clear, icon, toast, initials, fmtDate, fmtNumber } from "./lib.js";
+import { motmTab } from "./motm.js";
 
 /* ───────────────────────── shared form pieces ───────────────────────── */
 
@@ -193,6 +194,7 @@ const TABS = [
   ["support", "Tickets and support", "ticket"],
   ["warnings", "Warnings", "shield"],
   ["activity", "Activity", "cal"],
+  ["motm", "Member of the Month", "star"],
 ];
 
 export async function renderGuild(root, { me, guildId, tab, navigate, bot }) {
@@ -567,4 +569,5 @@ async function activity(main, ctx) {
   }
 }
 
-const TAB_RENDERERS = { overview, welcome, logging, triggers, embed, support, warnings, activity };
+const motm = (main, ctx) => motmTab(main, ctx, { card, field, roleSelect, channelSelect, toggle, saveBar, empty });
+const TAB_RENDERERS = { overview, welcome, logging, triggers, embed, support, warnings, activity, motm };

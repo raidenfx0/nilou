@@ -13,6 +13,7 @@ import * as serverinfoCmd    from "../commands/serverinfo.js";
 import * as countdownCmd     from "../commands/countdown.js";
 import * as helpCmd          from "../commands/help.js";
 import * as musichelpCmd     from "../commands/musichelp.js";
+import * as motmCmd          from "../commands/motm.js";
 import * as musicCmd         from "../commands/music.js";
 import * as afkCmd           from "../commands/afk.js";
 import * as ticketCmd        from "../commands/ticket.js";
@@ -55,7 +56,7 @@ export function loadCommands(client) {
   const commands = [
     embedCmd, timestampCmd, stickyCmd, purgeCmd, welcomeCmd,
     ghostpingCmd, reactionroleCmd, adminroleCmd, pingCmd, botinfoCmd,
-    serverinfoCmd, countdownCmd, helpCmd, musichelpCmd, musicCmd,
+    serverinfoCmd, countdownCmd, helpCmd, musichelpCmd, musicCmd, motmCmd,
     afkCmd, ticketCmd, deleteCmd, giveawayCmd, triggerCmd, nilouCmd,
     registerCmd, aboutCmd, profileCmd, listCmd, buildCmd, cvCalcCmd,
     topArtifactsCmd, banCmd, kickCmd, timeoutCmd,

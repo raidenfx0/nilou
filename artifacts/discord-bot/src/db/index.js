@@ -533,6 +533,45 @@ export async function ensureTables() {
     );
   `).catch((err) => console.error("❌ Last.fm table migration failed:", err.message));
 
+  // Member of the Month: per-day activity (one row per user/channel/day, UTC), the
+  // per-server config, and the winners history. Dates are ISO strings (YYYY-MM-DD)
+  // so they sort and range-compare correctly without timezone surprises.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS motm_config (
+      guild_id VARCHAR(50) PRIMARY KEY,
+      role_id VARCHAR(50),
+      blacklist_role_id VARCHAR(50),
+      channel_id VARCHAR(50),
+      enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      last_awarded_month VARCHAR(7),
+      current_winner_id VARCHAR(50),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS motm_activity (
+      guild_id VARCHAR(50) NOT NULL,
+      day VARCHAR(10) NOT NULL,
+      user_id VARCHAR(50) NOT NULL,
+      channel_id VARCHAR(50) NOT NULL,
+      messages INT NOT NULL DEFAULT 0,
+      voice_ms BIGINT NOT NULL DEFAULT 0,
+      PRIMARY KEY (guild_id, day, user_id, channel_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_motm_activity_user ON motm_activity (guild_id, user_id, day);
+    CREATE TABLE IF NOT EXISTS motm_history (
+      id BIGSERIAL PRIMARY KEY,
+      guild_id VARCHAR(50) NOT NULL,
+      month VARCHAR(7) NOT NULL,
+      user_id VARCHAR(50) NOT NULL,
+      role_id VARCHAR(50),
+      points NUMERIC(12,2) NOT NULL,
+      messages INT NOT NULL,
+      voice_ms BIGINT NOT NULL,
+      kind VARCHAR(10) NOT NULL DEFAULT 'auto',
+      awarded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_motm_history_guild ON motm_history (guild_id, awarded_at DESC);
+  `).catch((err) => console.error("❌ Member of the Month table migration failed:", err.message));
+
   // Giveaway configuration was added after the original table. Keep this
   // migration additive so existing giveaways remain usable.
   await pool.query(`

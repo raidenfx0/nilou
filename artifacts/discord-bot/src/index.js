@@ -131,6 +131,9 @@ import {
 } from "./commands/modmail.js";
 import { updateVoiceStatus, createNowPlayingEmbed, createPlayerControls } from "./commands/music.js";
 import { scrobbler } from "./utils/scrobbler.js";
+import { activityTracker } from "./utils/activityTracker.js";
+import { startMotmScheduler } from "./utils/motmAward.js";
+import { handleMotmModal } from "./commands/motm.js";
 import { LASTFM_BUTTON_IDS, handleLastFmButton } from "./utils/lastfmLink.js";
 import { MUSIC_BUTTON_PREFIX, handleMusicButton } from "./utils/musicControls.js";
 import { queueAutoplayTrack, scheduleIdleLeave, clearIdleLeave } from "./utils/musicSession.js";
@@ -419,6 +422,12 @@ client.once(Events.ClientReady, async (readyClient) => {
   botStats.startTime = Date.now();
   scrobbler.startRetryLoop();
 
+  // Member of the Month: start counting activity, and check for monthly awards.
+  startupReady.then(() => {
+    activityTracker.start(readyClient);
+    startMotmScheduler(readyClient);
+  }).catch((err) => console.error("❌ Member of the Month failed to start:", err?.message || err));
+
   // Cache custom emojis from the main server
   const { initEmojiCache } = await import("./utils/emojiCache.js");
   await initEmojiCache(readyClient); 
@@ -460,6 +469,19 @@ client.on(Events.InteractionCreate, async (interaction) => {
       } catch {
         await interaction.respond([]).catch(() => {});
       }
+    }
+    return;
+  }
+
+  // Member of the Month setup modal (role / blacklist role / channel pickers).
+  if (interaction.isModalSubmit() && interaction.customId.startsWith("motm:")) {
+    try {
+      await handleMotmModal(interaction);
+    } catch (err) {
+      console.error("❌ Member of the Month setup failed:", err?.stack || err);
+      const msg = { content: "❌ Something went wrong saving that. Please try again.", ephemeral: true };
+      if (interaction.replied || interaction.deferred) await interaction.followUp(msg).catch(() => {});
+      else await interaction.reply(msg).catch(() => {});
     }
     return;
   }
@@ -629,6 +651,18 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
   }
 });
+
+
+// Render stops the bot with SIGTERM on every deploy: save buffered activity (up to ~30s of
+// messages and voice time) before exiting so it isn't lost.
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, async () => {
+    try {
+      await Promise.race([activityTracker.flush(), new Promise((resolve) => setTimeout(resolve, 5000))]);
+    } catch { /* exiting anyway */ }
+    process.exit(0);
+  });
+}
 
 client.login(TOKEN);
 
