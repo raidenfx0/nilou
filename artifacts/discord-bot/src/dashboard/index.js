@@ -22,6 +22,7 @@ import {
   PERM_MANAGE_GUILD,
 } from "./auth.js";
 import { destroySession, getSession } from "./session.js";
+import { createMotmApi } from "./motmApi.js";
 
 const PERM_VIEW_CHANNEL = 0x400n;
 const PERM_SEND_MESSAGES = 0x800n;
@@ -326,6 +327,10 @@ export function createDashboard({ client, legacyApi, deps = {} }) {
 
   /* ───────────────────────────── route handlers ───────────────────────────── */
 
+  const motmApi = createMotmApi({
+    client, HttpError, snowflake, requireChannel, assertCanPost, db: deps.motm,
+  });
+
   async function handleGuildRoute(req, res, session, guildId, rest, url) {
     const guild = await authorizeGuild(session, guildId);
     const isWrite = req.method === "POST";
@@ -356,6 +361,10 @@ export function createDashboard({ client, legacyApi, deps = {} }) {
             : [],
         });
       }
+      if (rest.startsWith("/motm")) {
+        const body = await motmApi.get(guild, rest, url);
+        if (body) return send(res, 200, body);
+      }
       throw new HttpError(404, "Not found");
     }
 
@@ -365,6 +374,9 @@ export function createDashboard({ client, legacyApi, deps = {} }) {
     const body = await readJson(req);
 
     switch (rest) {
+      case "/motm/config":
+        return send(res, 200, await motmApi.saveConfig(guild, session, body));
+
       case "/welcome": {
         requireChannel(guild, body.channelId, "Welcome channel", { textOnly: true });
         const thumbnail = body.thumbnail === "avatar" || body.thumbnail === "none" ? body.thumbnail : (httpUrl(body.thumbnail) || "avatar");

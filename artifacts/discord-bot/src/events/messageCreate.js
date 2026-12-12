@@ -4,6 +4,7 @@ import { NILOU_RED, FOOTER_STICKY, DIVIDER } from "../theme.js";
 import { getEconomy, updateEconomy, upsertCountingConfig, updateStickyLastMessage, upsertUserActivity, upsertGuildSettings, clearAfk } from "../db/index.js";
 import { createLevelCard } from "../utils/levelCard.js";
 import { handleModmailMessage } from "../commands/modmail.js";
+import { activityTracker } from "../utils/activityTracker.js";
 
 const chatCooldowns   = new Map(); // `${guildId}:${userId}` → timestamp
 
@@ -286,6 +287,9 @@ export async function execute(message) {
 
   const { guildId, channelId } = message;
   const userId = message.author.id;
+
+  // Member of the Month: count every human message (buffered in memory, flushed in batches).
+  try { activityTracker.recordMessage(message); } catch (err) { console.error("❌ Activity tracking failed:", err?.message || err); }
 
   // ─── User activity tracking (giveaway eligibility) ─────────────────────────────
   // Store only one aggregate row per guild/user; flush at most twice a minute.

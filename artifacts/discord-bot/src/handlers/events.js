@@ -8,6 +8,7 @@ import * as guildBanAddEvent         from "../events/guildBanAdd.js";
 import * as guildBanRemoveEvent      from "../events/guildBanRemove.js";
 import * as messageReactionAddEvent  from "../events/messageReactionAdd.js";
 import * as messageReactionRemoveEvent from "../events/messageReactionRemove.js";
+import * as voiceStateUpdateEvent from "../events/voiceStateUpdate.js";
 
 export function loadEvents(client) {
   const events = [
@@ -21,6 +22,7 @@ export function loadEvents(client) {
     guildBanRemoveEvent,
     messageReactionAddEvent,
     messageReactionRemoveEvent,
+    voiceStateUpdateEvent,
   ];
 
   for (const event of events) {

@@ -80,6 +80,9 @@ const COMMANDS = {
     { cmd: "trigger",        desc: "Set auto-response triggers" },
     { cmd: "welcome",        desc: "Configure welcome messages" },
     { cmd: "embed",          desc: "Create a custom embed" },
+    { cmd: "motm setup",     desc: "Set up Member of the Month: role, blacklist role and channel" },
+    { cmd: "motm leaderboard", desc: "See who is leading this month's activity" },
+    { cmd: "motm stats",     desc: "View your activity points" },
   ],
   counting: [
     { cmd: "counting set",      desc: "Set the counting channel" },
