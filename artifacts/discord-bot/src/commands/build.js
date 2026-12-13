@@ -1,9 +1,9 @@
-import { SlashCommandBuilder, EmbedBuilder, AttachmentBuilder } from "discord.js";
+import { SlashCommandBuilder, AttachmentBuilder } from "discord.js";
 import { getUid } from "../db/uidStore.js";
 import { fetchProfile, parsePlayerInfo, parseCharacters } from "../utils/enka.js";
-import { rateTotalCV, rateCV, EQUIP_TYPE_NAMES, STAT_NAMES } from "../utils/genshinData.js";
-import { generateBuildCard } from "../utils/buildCard.js";
-import { NILOU_RED, FOOTER_GENSHIN, DIVIDER } from "../theme.js";
+import { rateTotalCV } from "../utils/genshinData.js";
+import { generateBuildCard, weaponSummary, noEmoji } from "../utils/buildCard.js";
+import { card } from "../ui/kit.js";
 
 export const data = new SlashCommandBuilder()
   .setName("build")
@@ -58,6 +58,7 @@ export async function execute(interaction) {
       content: target.id === interaction.user.id
         ? "❌ You haven't registered your UID yet. Use **/register** first!"
         : `❌ ${target.username} hasn't registered a UID yet.`,
+      allowedMentions: { parse: [] },
     });
   }
 
@@ -80,6 +81,7 @@ export async function execute(interaction) {
     const suggestions = candidatePool.slice(0, 8).map(c => c.name).join(", ");
     return interaction.editReply({
       content: `❌ Multiple characters match "${charName}". Please use a more specific name: ${suggestions}`,
+      allowedMentions: { parse: [] },
     });
   }
 
@@ -89,6 +91,7 @@ export async function execute(interaction) {
     const names = characters.map(c => c.name).join(", ");
     return interaction.editReply({
       content: `❌ Character not found in showcase. Available: ${names}`,
+      allowedMentions: { parse: [] },
     });
   }
 
@@ -99,76 +102,37 @@ export async function execute(interaction) {
     console.error("Canvas build card error:", err.message);
   }
 
-  // Weapon info line
-  let weaponLine = "No weapon data.";
-  if (character.weapon) {
-    const w = character.weapon;
-    const stars = "★".repeat(w.rankLevel || 1);
-    weaponLine = `R${w.refinement} ${stars} · Lv.${w.level}`;
-    if (w.stats && w.stats.length > 0) {
-      const s = w.stats[0];
-      const sName = STAT_NAMES[s.key] || s.key;
-      const sVal = ["FIGHT_PROP_HP_PERCENT","FIGHT_PROP_ATTACK_PERCENT","FIGHT_PROP_DEFENSE_PERCENT","FIGHT_PROP_CRITICAL","FIGHT_PROP_CRITICAL_HURT","FIGHT_PROP_CHARGE_EFFICIENCY","FIGHT_PROP_HEAL_ADD","FIGHT_PROP_FIRE_ADD_HURT","FIGHT_PROP_WATER_ADD_HURT","FIGHT_PROP_WIND_ADD_HURT","FIGHT_PROP_ELEC_ADD_HURT","FIGHT_PROP_ICE_ADD_HURT","FIGHT_PROP_ROCK_ADD_HURT","FIGHT_PROP_GRASS_ADD_HURT","FIGHT_PROP_PHYSICAL_ADD_HURT"].includes(s.key)
-        ? `${s.value.toFixed(1)}%` : Math.round(s.value);
-      weaponLine += ` · ${sName}: ${sVal}`;
-    }
-  }
+  const rating = noEmoji(rateTotalCV(character.totalCV));
+  const title  = `${character.name} · C${character.constellations || 0}`;
+  const sub    = hideDetails ? null : `${p.nickname} · AR ${p.ar}`;
+  const footer = `Total CV ${character.totalCV} · ${rating} · Data by Enka.Network`;
 
-  // Artifact summary (substats only — community standard)
-  const summaryLines = character.artifacts.map(art => {
-    const crSub = art.subStats.find(s => s.key === "FIGHT_PROP_CRITICAL");
-    const cdSub = art.subStats.find(s => s.key === "FIGHT_PROP_CRITICAL_HURT");
-    const cr = crSub?.value.toFixed(1) || "0.0";
-    const cd = cdSub?.value.toFixed(1) || "0.0";
-    return `${art.type}: CR ${cr}% + CD ${cd}% → **${art.cv} CV**`;
-  });
-
-  const embed = new EmbedBuilder()
-    .setColor(NILOU_RED)
-    .setTitle(`✦ ${character.name} · C${character.constellations || 0}`)
-    .setDescription(
-      `${DIVIDER}\n` +
-      `Player: ${hideDetails ? "Hidden" : `${p.nickname} (\`${p.uid}\`)`} · AR${p.ar}\n` +
-      `${DIVIDER}`
-    )
-    .addFields(
-      {
-        name: "📊 Stats",
-        value:
-          `HP: **${Math.round(character.hp).toLocaleString()}** · ATK: **${Math.round(character.atk).toLocaleString()}** · DEF: **${Math.round(character.def).toLocaleString()}**\n` +
-          `EM: **${Math.round(character.em)}** · ER: **${character.er}%**\n` +
-          `CR: **${character.critRate}%** · CD: **${character.critDmg}%**` +
-          (character.elementBonus > 0 ? ` · ${character.elementName} DMG: **${character.elementBonus}%**` : "") +
-          `\nTotal CV: **${character.totalCV}** ${rateTotalCV(character.totalCV)}`,
-        inline: false,
-      },
-      {
-        name: "🛡️ Weapon",
-        value: weaponLine,
-        inline: false,
-      },
-      {
-        name: "🏆 Artifact CV Breakdown (substats only)",
-        value: summaryLines.length > 0 ? summaryLines.join("\n") : "No artifact data.",
-        inline: false,
-      }
-    )
-    .setFooter(FOOTER_GENSHIN)
-    .setTimestamp();
-
-  // Character thumbnail
-  const thumbUrl = `https://enka.network/ui/${character.icon}.png`;
-  try {
-    const head = await fetch(thumbUrl, { method: "HEAD" });
-    if (head.ok) embed.setThumbnail(thumbUrl);
-  } catch {}
-
+  // Picture available: heading, the card, one dim line.
   if (imageBuffer) {
     const safeName = character.name.replace(/[^a-zA-Z0-9_]/g, "_");
-    const attachment = new AttachmentBuilder(imageBuffer, { name: `${safeName}_build.png` });
-    embed.setImage(`attachment://${safeName}_build.png`);
-    await interaction.editReply({ embeds: [embed], files: [attachment] });
-  } else {
-    await interaction.editReply({ embeds: [embed] });
+    const file = `${safeName}_build.png`;
+    const attachment = new AttachmentBuilder(imageBuffer, { name: file });
+    return interaction.editReply({
+      ...card({
+        title,
+        sub,
+        image: `attachment://${file}`,
+        alt: `${character.name} build card`,
+        footer,
+      }),
+      files: [attachment],
+    });
   }
+
+  // No picture (drawing failed): three short text lines instead.
+  return interaction.editReply(card({
+    title,
+    sub,
+    lines: [
+      `HP ${Math.round(character.hp).toLocaleString("en-US")} · ATK ${Math.round(character.atk).toLocaleString("en-US")} · DEF ${Math.round(character.def).toLocaleString("en-US")} · EM ${Math.round(character.em)}`,
+      `CR ${character.critRate}% · CD ${character.critDmg}% · ER ${character.er}%`,
+      weaponSummary(character),
+    ],
+    footer,
+  }));
 }

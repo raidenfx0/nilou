@@ -1,320 +1,365 @@
-import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { EQUIP_TYPE_NAMES, STAT_NAMES, ENKA_CDN } from "./genshinData.js";
+import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
+import { existsSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { STAT_NAMES, ENKA_CDN } from "./genshinData.js";
 
-const NILOU_RED  = "#E84057";
-const CARD_BG    = "#0d0509";
-const PANEL_BG   = "#1a0a10";
-const TEXT_MAIN  = "#fff8f0";
-const TEXT_MUTED = "#b08090";
+// ── Look ─────────────────────────────────────────────────────────────────────
+// Quiet and neutral: one dark surface, hairline dividers, white and grey text.
+// The only colour is a warm gold used for crit lines and Crit Value.
+const W = 1360;
+const H = 600;
+const BG     = "#0e0f12";
+const TEXT   = "#f4f4f5";
+const MUTED  = "#8e929b";
+const LINE   = "rgba(255,255,255,0.08)";
+const SOFT   = "rgba(255,255,255,0.05)";
+const ACCENT = "#f0c987";
 
-async function tryLoadImage(url) {
+// Optional: drop any .ttf or .otf files into src/assets/fonts and they are used
+// first. Without them the card falls back to whatever fonts the host has.
+const FONT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "assets", "fonts");
+try {
+  if (existsSync(FONT_DIR)) {
+    for (const file of readdirSync(FONT_DIR)) {
+      if (/\.(ttf|otf)$/i.test(file)) GlobalFonts.registerFromPath(join(FONT_DIR, file));
+    }
+  }
+} catch { /* fonts are optional */ }
+
+const FAMILY = '"Inter", "DejaVu Sans", "Liberation Sans", "Noto Sans", sans-serif';
+const font = (size, weight = 400) => `${weight} ${size}px ${FAMILY}`;
+
+// ── Pictures ─────────────────────────────────────────────────────────────────
+const imageCache = new Map(); // url -> Image (small and bounded)
+
+async function fetchImage(url) {
+  if (imageCache.has(url)) return imageCache.get(url);
   try {
-    const res = await fetch(url, { headers: { "User-Agent": "NilouBot/1.0" } });
+    const res = await fetch(url, {
+      headers: { "User-Agent": "NilouBot/1.0 (Discord Bot)" },
+      signal: AbortSignal.timeout(8000),
+    });
     if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    return await loadImage(buf);
-  } catch { return null; }
+    const img = await loadImage(Buffer.from(await res.arrayBuffer()));
+    if (imageCache.size >= 120) imageCache.delete(imageCache.keys().next().value);
+    imageCache.set(url, img);
+    return img;
+  } catch {
+    return null;
+  }
 }
 
-function weaponStatFmt(stat) {
-  const key = stat.key;
-  const name = STAT_NAMES[key] || key;
-  const pctKeys = ["FIGHT_PROP_HP_PERCENT","FIGHT_PROP_ATTACK_PERCENT","FIGHT_PROP_DEFENSE_PERCENT","FIGHT_PROP_CRITICAL","FIGHT_PROP_CRITICAL_HURT","FIGHT_PROP_CHARGE_EFFICIENCY","FIGHT_PROP_HEAL_ADD","FIGHT_PROP_FIRE_ADD_HURT","FIGHT_PROP_WATER_ADD_HURT","FIGHT_PROP_WIND_ADD_HURT","FIGHT_PROP_ELEC_ADD_HURT","FIGHT_PROP_ICE_ADD_HURT","FIGHT_PROP_ROCK_ADD_HURT","FIGHT_PROP_GRASS_ADD_HURT","FIGHT_PROP_PHYSICAL_ADD_HURT"];
-  const val = pctKeys.includes(key) || key.includes("PERCENT") || key.includes("CRITICAL") || key.includes("HURT") || key.includes("EFFICIENCY") || key.includes("ADD_HURT")
-    ? `${stat.value.toFixed(1)}%`
-    : Math.round(stat.value);
-  return `${name}: ${val}`;
-}
-
-export async function generateBuildCard(character, playerInfo, hideDetails = false) {
-  const W = 860, H = 560;
-  const canvas = createCanvas(W, H);
-  const ctx    = canvas.getContext("2d");
-
-  // Background
-  ctx.fillStyle = CARD_BG;
-  ctx.fillRect(0, 0, W, H);
-
-  ctx.fillStyle = PANEL_BG;
-  roundRect(ctx, 10, 10, W - 20, H - 20, 16);
-  ctx.fill();
-
-  const leftW = 240;
-
-  // ── Left panel background ──
-  ctx.fillStyle = "#120608";
-  roundRect(ctx, 10, 10, leftW, H - 20, 16);
-  ctx.fill();
-
-  // ── Character image ──
-  // Gacha splash: use icon internal name (consistent with Enka CDN naming)
-  const internalName = character.icon.replace("UI_AvatarIcon_", "");
-  const urls = [
-    `https://enka.network/ui/UI_Gacha_AvatarImg_${internalName}.png`,
-    `https://api.ambr.top/assets/UI/UI_Gacha_AvatarImg_${internalName}.png`,
-    `https://enka.network/ui/${character.icon}.png`,
-    `https://api.ambr.top/assets/UI/${character.icon}.png`,
-  ];
-
-  let charImg = null;
+async function firstImage(load, urls) {
   for (const url of urls) {
-    charImg = await tryLoadImage(url);
-    if (charImg) break;
+    const img = await load(url);
+    if (img) return { img, url };
   }
+  return null;
+}
 
-  const imgBoxW = leftW - 20;
-  const imgBoxH = 260;
-  const imgX = 20, imgY = 20;
+// The large character artwork. Needs the short art name (e.g. "Ayaka").
+export function artUrls(character) {
+  if (!character?.artKey) return [];
+  const file = `UI_Gacha_AvatarImg_${character.artKey}.png`;
+  return [`${ENKA_CDN}/${file}`, `https://gi.yatta.moe/assets/UI/${file}`];
+}
 
-  if (charImg) {
-    ctx.save();
-    roundRect(ctx, imgX, imgY, imgBoxW, imgBoxH, 12);
-    ctx.clip();
-    // Center-crop cover style
-    const scale = Math.max(imgBoxW / charImg.width, imgBoxH / charImg.height);
-    const dw = charImg.width * scale;
-    const dh = charImg.height * scale;
-    const dx = imgX + (imgBoxW - dw) / 2;
-    const dy = imgY + (imgBoxH - dh) / 2;
-    ctx.drawImage(charImg, dx, dy, dw, dh);
-    ctx.restore();
+const warnedArt = new Set();
 
-    // Dark gradient overlay at bottom of image for text readability
-    const grad = ctx.createLinearGradient(imgX, imgY + imgBoxH - 60, imgX, imgY + imgBoxH);
-    grad.addColorStop(0, "rgba(18,6,8,0)");
-    grad.addColorStop(1, "rgba(18,6,8,0.85)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(imgX, imgY + imgBoxH - 60, imgBoxW, 60);
-  } else {
-    ctx.fillStyle = "#2a0f18";
-    roundRect(ctx, imgX, imgY, imgBoxW, imgBoxH, 12);
-    ctx.fill();
-    ctx.fillStyle = NILOU_RED;
-    ctx.font = "bold 14px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(character.name, leftW / 2 + 10, imgY + imgBoxH / 2);
+// ── Formatting ───────────────────────────────────────────────────────────────
+const isPercent = (key) =>
+  /_PERCENT$|CRITICAL|CHARGE_EFFICIENCY|HEAL_ADD|ADD_HURT/.test(key);
+
+const SHORT = {
+  FIGHT_PROP_HP: "HP", FIGHT_PROP_HP_PERCENT: "HP%",
+  FIGHT_PROP_ATTACK: "ATK", FIGHT_PROP_ATTACK_PERCENT: "ATK%",
+  FIGHT_PROP_DEFENSE: "DEF", FIGHT_PROP_DEFENSE_PERCENT: "DEF%",
+  FIGHT_PROP_ELEMENT_MASTERY: "EM",
+  FIGHT_PROP_CRITICAL: "CR", FIGHT_PROP_CRITICAL_HURT: "CD",
+  FIGHT_PROP_CHARGE_EFFICIENCY: "ER",
+};
+
+export function fmtValue(key, value) {
+  return isPercent(key) ? `${Number(value).toFixed(1)}%` : Math.round(value).toLocaleString("en-US");
+}
+
+const plain = (s) => String(s).replace(/%$/, "");
+const noEmoji = (s) => String(s).replace(/^[^\p{L}\p{N}]+/u, "").trim();
+
+// One line about the weapon, shared with the text fallback in /build.
+export function weaponSummary(character) {
+  const w = character?.weapon;
+  if (!w) return "No weapon data";
+  const bits = [];
+  bits.push(weaponLabel(w));
+  bits.push(`R${w.refinement}`);
+  bits.push(`Lv. ${w.level}${w.maxLevel ? `/${w.maxLevel}` : ""}`);
+  const base = (w.stats || []).find((s) => s.key === "FIGHT_PROP_BASE_ATTACK");
+  const sub = (w.stats || []).find((s) => s.key !== "FIGHT_PROP_BASE_ATTACK");
+  if (base) bits.push(`ATK ${Math.round(base.value)}`);
+  if (sub) bits.push(`${STAT_NAMES[sub.key] || sub.key} ${fmtValue(sub.key, sub.value)}`);
+  return bits.join(" · ");
+}
+
+// Weapon name, or the weapon type taken from the icon name when the name is unknown.
+function weaponLabel(w) {
+  if (w.name) return w.name;
+  const type = /^UI_EquipIcon_([A-Za-z]+)_/.exec(w.icon || "")?.[1];
+  return type || "Weapon";
+}
+
+const SLOTS = [
+  ["EQUIP_BRACER", "Flower"],
+  ["EQUIP_NECKLACE", "Feather"],
+  ["EQUIP_SHOES", "Sands"],
+  ["EQUIP_RING", "Goblet"],
+  ["EQUIP_DRESS", "Circlet"],
+];
+
+// ── Drawing helpers ──────────────────────────────────────────────────────────
+function fit(ctx, text, maxWidth, size, weight, min = 14) {
+  let s = size;
+  ctx.font = font(s, weight);
+  while (ctx.measureText(text).width > maxWidth && s > min) {
+    s -= 1;
+    ctx.font = font(s, weight);
   }
-
-  // ── Name + Constellation overlay on image ──
-  ctx.fillStyle = TEXT_MAIN;
-  ctx.font = "bold 20px sans-serif";
-  ctx.textAlign = "center";
-  const nameY = charImg ? imgY + imgBoxH - 48 : imgY + imgBoxH - 48;
-  ctx.fillText(character.name, leftW / 2 + 10, nameY);
-
-  const c = Math.min(character.constellations || 0, 6);
-  const starStr = "\u2605".repeat(c) + "\u2606".repeat(6 - c);
-  ctx.fillStyle = c >= 6 ? "#ff5e5e" : c >= 4 ? "#ffcc00" : c >= 2 ? "#b266ff" : "#a08090";
-  ctx.font = "bold 14px sans-serif";
-  ctx.fillText(`C${c} ${starStr}`, leftW / 2 + 10, nameY + 22);
-
-  // ── Divider ──
-  ctx.fillStyle = NILOU_RED;
-  ctx.fillRect(10, 288, leftW, 2);
-
-  // ── Level + Total CV ──
-  ctx.fillStyle = TEXT_MUTED;
-  ctx.font = "13px sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(`Lv.${character.level} \u00b7 Total CV ${character.totalCV}`, leftW / 2 + 10, 308);
-
-  // ── Stats ──
-  const stats = [
-    ["HP",    Math.round(character.hp).toLocaleString()],
-    ["ATK",   Math.round(character.atk).toLocaleString()],
-    ["DEF",   Math.round(character.def).toLocaleString()],
-    ["EM",    Math.round(character.em)],
-    ["ER",    `${character.er}%`],
-    ["CR",    `${character.critRate}%`],
-    ["CD",    `${character.critDmg}%`],
-  ];
-  if (character.elementBonus > 0 && character.elementName) {
-    stats.push([`${character.elementName} DMG`, `${character.elementBonus}%`]);
-  }
-
-  let sy = 332;
-  for (const [label, val] of stats) {
-    ctx.textAlign = "left";
-    ctx.fillStyle = TEXT_MUTED;
-    ctx.font = "11px sans-serif";
-    ctx.fillText(label, 20, sy);
-    ctx.textAlign = "right";
-    ctx.fillStyle = TEXT_MAIN;
-    ctx.font = "11px sans-serif";
-    ctx.fillText(String(val), leftW - 5, sy);
-    sy += 18;
-  }
-
-  // ── Weapon panel ──
-  const wy = H - 70;
-  if (character.weapon) {
-    const w = character.weapon;
-    ctx.fillStyle = "#1f0a12";
-    roundRect(ctx, 16, wy, leftW - 12, 52, 8);
-    ctx.fill();
-
-    // Weapon icon
-    if (w.icon) {
-      const wImg = await tryLoadImage(`${ENKA_CDN}/${w.icon}.png`);
-      if (wImg) {
-        ctx.save();
-        roundRect(ctx, 22, wy + 6, 40, 40, 6);
-        ctx.clip();
-        ctx.drawImage(wImg, 22, wy + 6, 40, 40);
-        ctx.restore();
-      }
-    }
-
-    // Weapon name
-    const wName = w.name || "Weapon";
-    ctx.fillStyle = TEXT_MAIN;
-    ctx.font = "bold 11px sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText(wName, 68, wy + 20);
-
-    // Refinement + Level
-    const stars = "\u2605".repeat(w.rankLevel || 1);
-    ctx.fillStyle = TEXT_MUTED;
-    ctx.font = "10px sans-serif";
-    ctx.fillText(`R${w.refinement} ${stars} \u00b7 Lv.${w.level}`, 68, wy + 36);
-
-    // Weapon substat (skip BASE_ATTACK)
-    if (w.stats && w.stats.length > 0) {
-      const subStat = w.stats.find(s => s.key !== "FIGHT_PROP_BASE_ATTACK") || w.stats[0];
-      const statLine = weaponStatFmt(subStat);
-      ctx.textAlign = "right";
-      ctx.fillStyle = TEXT_MUTED;
-      ctx.font = "10px sans-serif";
-      ctx.fillText(statLine, leftW - 10, wy + 28);
-    }
-  } else {
-    ctx.fillStyle = TEXT_MUTED;
-    ctx.font = "11px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("No weapon data", leftW / 2 + 10, wy + 28);
-  }
-
-  // ── Artifacts grid ──
-  const artX = leftW + 30;
-  const artW = (W - artX - 20) / 3;
-  const artifactTypes = ["EQUIP_BRACER","EQUIP_NECKLACE","EQUIP_SHOES","EQUIP_RING","EQUIP_DRESS"];
-
-  for (let i = 0; i < Math.min(5, artifactTypes.length); i++) {
-    const art = character.artifacts.find(a => a.equipType === artifactTypes[i]);
-    const col = i % 3;
-    const row = Math.floor(i / 3);
-    const ax = artX + col * (artW + 8);
-    const ay = 20 + row * 265;
-    const aw = artW;
-    const ah = 250;
-
-    ctx.fillStyle = "#200c12";
-    roundRect(ctx, ax, ay, aw, ah, 10);
-    ctx.fill();
-
-    ctx.strokeStyle = NILOU_RED + "44";
-    ctx.lineWidth = 1;
-    roundRect(ctx, ax, ay, aw, ah, 10);
-    ctx.stroke();
-
-    const typeName = EQUIP_TYPE_NAMES[artifactTypes[i]] || artifactTypes[i];
-    ctx.fillStyle = NILOU_RED;
-    ctx.font = "bold 11px sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText(typeName, ax + 8, ay + 18);
-
-    if (!art) {
-      ctx.fillStyle = TEXT_MUTED;
-      ctx.font = "11px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("No artifact", ax + aw / 2, ay + ah / 2);
-      continue;
-    }
-
-    // Artifact icon
-    if (art.icon) {
-      const iconImg = await tryLoadImage(`${ENKA_CDN}/${art.icon}.png`);
-      if (iconImg) {
-        ctx.save();
-        roundRect(ctx, ax + 6, ay + 24, 50, 50, 8);
-        ctx.clip();
-        ctx.drawImage(iconImg, ax + 6, ay + 24, 50, 50);
-        ctx.restore();
-      }
-    }
-
-    // CV
-    ctx.fillStyle = "#f0d0b0";
-    ctx.font = "bold 12px sans-serif";
-    ctx.textAlign = "right";
-    ctx.fillText(`CV ${art.cv}`, ax + aw - 8, ay + 20);
-
-    // Main stat name + value
-    if (art.mainStat) {
-      const mainLabel = STAT_NAMES[art.mainStat.key] || art.mainStat.key;
-      ctx.fillStyle = TEXT_MAIN;
-      ctx.font = "bold 11px sans-serif";
-      ctx.textAlign = "left";
-      ctx.fillText(mainLabel, ax + 62, ay + 38);
-
-      const pctMain = ["FIGHT_PROP_HP_PERCENT","FIGHT_PROP_ATTACK_PERCENT","FIGHT_PROP_DEFENSE_PERCENT","FIGHT_PROP_CRITICAL","FIGHT_PROP_CRITICAL_HURT","FIGHT_PROP_CHARGE_EFFICIENCY","FIGHT_PROP_HEAL_ADD","FIGHT_PROP_FIRE_ADD_HURT","FIGHT_PROP_WATER_ADD_HURT","FIGHT_PROP_WIND_ADD_HURT","FIGHT_PROP_ELEC_ADD_HURT","FIGHT_PROP_ICE_ADD_HURT","FIGHT_PROP_ROCK_ADD_HURT","FIGHT_PROP_GRASS_ADD_HURT","FIGHT_PROP_PHYSICAL_ADD_HURT"].includes(art.mainStat.key);
-      const mainVal = pctMain ? `${art.mainStat.value.toFixed(1)}%` : Math.round(art.mainStat.value);
-      ctx.fillStyle = TEXT_MUTED;
-      ctx.font = "10px sans-serif";
-      ctx.fillText(`${mainVal}`, ax + 62, ay + 52);
-    }
-
-    // Substats divider
-    let subY = ay + 92;
-    ctx.fillStyle = NILOU_RED;
-    ctx.fillRect(ax + 8, subY - 8, aw - 16, 1);
-    subY += 4;
-
-    // Substats
-    for (const sub of art.subStats.slice(0, 4)) {
-      const name = STAT_NAMES[sub.key] || sub.key;
-      const isCrit = sub.key === "FIGHT_PROP_CRITICAL" || sub.key === "FIGHT_PROP_CRITICAL_HURT";
-      ctx.fillStyle = isCrit ? "#ffd700" : TEXT_MUTED;
-      ctx.font = isCrit ? "bold 10px sans-serif" : "10px sans-serif";
-      ctx.textAlign = "left";
-      const pct = ["FIGHT_PROP_HP_PERCENT","FIGHT_PROP_ATTACK_PERCENT","FIGHT_PROP_DEFENSE_PERCENT","FIGHT_PROP_CRITICAL","FIGHT_PROP_CRITICAL_HURT","FIGHT_PROP_CHARGE_EFFICIENCY","FIGHT_PROP_HEAL_ADD","FIGHT_PROP_FIRE_ADD_HURT","FIGHT_PROP_WATER_ADD_HURT","FIGHT_PROP_WIND_ADD_HURT","FIGHT_PROP_ELEC_ADD_HURT","FIGHT_PROP_ICE_ADD_HURT","FIGHT_PROP_ROCK_ADD_HURT","FIGHT_PROP_GRASS_ADD_HURT","FIGHT_PROP_PHYSICAL_ADD_HURT"].includes(sub.key);
-      const valStr = pct ? `${sub.value.toFixed(1)}%` : Math.round(sub.value).toLocaleString();
-      ctx.fillText(`${name}: ${valStr}`, ax + 8, subY);
-      subY += 16;
-    }
-  }
-
-  // ── Footer ──
-  ctx.fillStyle = TEXT_MUTED;
-  ctx.font = "11px sans-serif";
-  ctx.textAlign = "left";
-  if (hideDetails) {
-    ctx.fillStyle = "#0d0509";
-    ctx.fillRect(artX, H - 38, 260, 25);
-    ctx.fillStyle = TEXT_MUTED;
-    ctx.fillText("UID & name hidden", artX, H - 22);
-  } else {
-    ctx.fillText(`UID: ${playerInfo.uid} \u00b7 ${playerInfo.nickname}`, artX, H - 22);
-  }
-
-  ctx.fillStyle = NILOU_RED;
-  ctx.font = "11px sans-serif";
-  ctx.textAlign = "right";
-  ctx.fillText("Nilou Bot \u00b7 Enka.Network", W - 20, H - 22);
-
-  return canvas.toBuffer("image/png");
+  return s;
 }
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
+
+function drawIcon(ctx, img, x, y, size) {
+  ctx.fillStyle = SOFT;
+  roundRect(ctx, x, y, size, size, 12);
+  ctx.fill();
+  if (!img) return;
+  ctx.save();
+  roundRect(ctx, x, y, size, size, 12);
+  ctx.clip();
+  ctx.drawImage(img, x, y, size, size);
+  ctx.restore();
+}
+
+function hline(ctx, x1, x2, y) {
+  ctx.fillStyle = LINE;
+  ctx.fillRect(x1, y, x2 - x1, 1);
+}
+
+/**
+ * Draws the build card and returns a PNG buffer.
+ * `options.fetchImage(url)` can replace the network loader (used by tests).
+ */
+export async function generateBuildCard(character, playerInfo, hideDetails = false, options = {}) {
+  const load = options.fetchImage ?? fetchImage;
+  const canvas = createCanvas(W, H);
+  const ctx = canvas.getContext("2d");
+
+  // Load every picture at once instead of one after another.
+  const weaponUrl = character.weapon?.icon ? `${ENKA_CDN}/${character.weapon.icon}.png` : null;
+  const byType = Object.fromEntries((character.artifacts || []).map((a) => [a.equipType, a]));
+  const [art, weaponImg, ...artifactImgs] = await Promise.all([
+    firstImage(load, artUrls(character)),
+    weaponUrl ? load(weaponUrl) : null,
+    ...SLOTS.map(([type]) => {
+      const icon = byType[type]?.icon;
+      return icon ? load(`${ENKA_CDN}/${icon}.png`) : null;
+    }),
+  ]);
+
+  if (!art && character.artKey && !warnedArt.has(character.avatarId)) {
+    warnedArt.add(character.avatarId);
+    console.warn(`[build-card] no artwork found for ${character.name}; tried: ${artUrls(character).join(", ")}`);
+  }
+
+  // Surface
+  ctx.fillStyle = BG;
+  ctx.fillRect(0, 0, W, H);
+
+  // ── Left: character artwork fading into the surface ────────────────────────
+  const ART_W = 440;
+  const MX = 470;
+  const MW = 320;
+  if (art) {
+    const { img } = art;
+    const scale = Math.max(ART_W / img.width, H / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, ART_W, H);
+    ctx.clip();
+    ctx.drawImage(img, (ART_W - dw) / 2, (H - dh) / 2, dw, dh);
+    ctx.restore();
+
+    const right = ctx.createLinearGradient(ART_W - 240, 0, ART_W, 0);
+    right.addColorStop(0, "rgba(14,15,18,0)");
+    right.addColorStop(1, BG);
+    ctx.fillStyle = right;
+    ctx.fillRect(ART_W - 240, 0, 240, H);
+
+    const bottom = ctx.createLinearGradient(0, H - 250, 0, H);
+    bottom.addColorStop(0, "rgba(14,15,18,0)");
+    bottom.addColorStop(1, "rgba(14,15,18,0.94)");
+    ctx.fillStyle = bottom;
+    ctx.fillRect(0, H - 250, ART_W, 250);
+  }
+
+  // Name, constellation, level, talents
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  const nameY = art ? H - 88 : H / 2 - 8;
+  ctx.fillStyle = TEXT;
+  fit(ctx, character.name, MX - 56, 46, 700, 26);
+  ctx.fillText(character.name, 40, nameY);
+
+  const level = `Lv. ${character.level}${character.maxLevel ? `/${character.maxLevel}` : ""}`;
+  const meta = [`C${character.constellations || 0}`, level];
+  if (character.talents) meta.push(`Talents ${character.talents.join(" / ")}`);
+  ctx.fillStyle = MUTED;
+  fit(ctx, meta.join("   ·   "), MX - 56, 22, 400, 15);
+  ctx.fillText(meta.join("   ·   "), 40, nameY + 36);
+
+  // ── Middle: weapon and stats ───────────────────────────────────────────────
+  const w = character.weapon;
+  if (w) {
+    drawIcon(ctx, weaponImg, MX, 40, 96);
+
+    const textX = MX + 114;
+    const textW = MX + MW - textX;
+    ctx.fillStyle = TEXT;
+    const label = weaponLabel(w);
+    fit(ctx, label, textW, 26, 700, 17);
+    ctx.fillText(label, textX, 70);
+
+    ctx.fillStyle = MUTED;
+    ctx.font = font(19, 400);
+    ctx.fillText(`R${w.refinement}   ·   Lv. ${w.level}${w.maxLevel ? `/${w.maxLevel}` : ""}`, textX, 99);
+
+    const base = (w.stats || []).find((s) => s.key === "FIGHT_PROP_BASE_ATTACK");
+    const sub = (w.stats || []).find((s) => s.key !== "FIGHT_PROP_BASE_ATTACK");
+    const parts = [];
+    if (base) parts.push(`ATK ${Math.round(base.value)}`);
+    if (sub) parts.push(`${SHORT[sub.key] || STAT_NAMES[sub.key] || sub.key} ${fmtValue(sub.key, sub.value)}`);
+    ctx.fillText(parts.join("   ·   "), textX, 128);
+  } else {
+    ctx.fillStyle = MUTED;
+    ctx.font = font(20, 400);
+    ctx.fillText("No weapon data", MX, 70);
+  }
+
+  hline(ctx, MX, MX + MW, 168);
+
+  const stats = [
+    ["Max HP", Math.round(character.hp).toLocaleString("en-US")],
+    ["ATK", Math.round(character.atk).toLocaleString("en-US")],
+    ["DEF", Math.round(character.def).toLocaleString("en-US")],
+    ["Elemental Mastery", String(Math.round(character.em))],
+    ["CRIT Rate", `${character.critRate}%`],
+    ["CRIT DMG", `${character.critDmg}%`],
+    ["Energy Recharge", `${character.er}%`],
+  ];
+  if (Number(character.elementBonus) > 0 && character.elementName) {
+    stats.push([`${character.elementName} DMG Bonus`, `${character.elementBonus}%`]);
+  }
+
+  let y = 212;
+  for (const [label, value] of stats) {
+    ctx.textAlign = "left";
+    ctx.fillStyle = MUTED;
+    ctx.font = font(21, 400);
+    ctx.fillText(label, MX, y);
+    ctx.textAlign = "right";
+    ctx.fillStyle = TEXT;
+    ctx.font = font(24, 700);
+    ctx.fillText(value, MX + MW, y);
+    y += 42;
+  }
+
+  // Total Crit Value under the stats
+  hline(ctx, MX, MX + MW, 524);
+  ctx.textAlign = "left";
+  ctx.fillStyle = MUTED;
+  ctx.font = font(21, 400);
+  ctx.fillText("Total CV", MX, 558);
+  ctx.textAlign = "right";
+  ctx.fillStyle = ACCENT;
+  ctx.font = font(26, 700);
+  ctx.fillText(String(character.totalCV), MX + MW, 558);
+
+  // ── Right: five artifacts ──────────────────────────────────────────────────
+  const AX = 830;
+  const AW = W - 36 - AX;
+  const ROW = 104;
+  const TOP = 40;
+
+  SLOTS.forEach(([type, slotName], i) => {
+    const art = byType[type];
+    const top = TOP + i * ROW;
+    if (i > 0) hline(ctx, AX, AX + AW, top - 6);
+
+    ctx.textAlign = "left";
+    if (!art) {
+      ctx.fillStyle = MUTED;
+      ctx.font = font(20, 400);
+      ctx.fillText(`${slotName}: no artifact`, AX, top + 56);
+      return;
+    }
+
+    drawIcon(ctx, artifactImgs[i], AX, top + 12, 64);
+
+    const mainKey = art.mainStat?.key;
+    const mx = AX + 80;
+    if (mainKey) {
+      ctx.fillStyle = TEXT;
+      ctx.font = font(32, 700);
+      ctx.fillText(fmtValue(mainKey, art.mainStat.value), mx, top + 46);
+      ctx.fillStyle = MUTED;
+      ctx.font = font(17, 400);
+      ctx.fillText(plain(STAT_NAMES[mainKey] || mainKey), mx, top + 70);
+    }
+    ctx.fillStyle = ACCENT;
+    ctx.font = font(17, 700);
+    ctx.fillText(`CV ${art.cv}`, mx, top + 92);
+
+    // Substats in two columns
+    const colX = [AX + 212, AX + 212 + 140];
+    const colW = 130;
+    (art.subStats || []).slice(0, 4).forEach((sub, n) => {
+      const cx = colX[n % 2];
+      const cy = top + 40 + Math.floor(n / 2) * 34;
+      const crit = sub.key === "FIGHT_PROP_CRITICAL" || sub.key === "FIGHT_PROP_CRITICAL_HURT";
+      ctx.textAlign = "left";
+      ctx.fillStyle = crit ? ACCENT : MUTED;
+      ctx.font = font(19, crit ? 700 : 400);
+      ctx.fillText(SHORT[sub.key] || plain(STAT_NAMES[sub.key] || sub.key), cx, cy);
+      ctx.textAlign = "right";
+      ctx.fillStyle = crit ? ACCENT : TEXT;
+      ctx.font = font(19, crit ? 700 : 400);
+      ctx.fillText(`+${fmtValue(sub.key, sub.value)}`, cx + colW, cy);
+    });
+  });
+
+  // ── Footer ─────────────────────────────────────────────────────────────────
+  ctx.font = font(15, 400);
+  ctx.fillStyle = MUTED;
+  ctx.textAlign = "left";
+  ctx.fillText("Data by Enka.Network  ·  Art © HoYoverse", MX, H - 14);
+  if (!hideDetails && playerInfo) {
+    ctx.textAlign = "right";
+    ctx.fillText(`UID ${playerInfo.uid}  ·  ${playerInfo.nickname}`, W - 36, H - 14);
+  }
+
+  return canvas.toBuffer("image/png");
+}
+
+export { noEmoji };
