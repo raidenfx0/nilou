@@ -1,251 +1,339 @@
+import { SlashCommandBuilder } from "discord.js";
 import {
-  SlashCommandBuilder, EmbedBuilder,
-  ActionRowBuilder, StringSelectMenuBuilder,
-  ButtonBuilder, ButtonStyle,
-} from "discord.js";
-import { NILOU_RED, FOOTER_MAIN } from "../theme.js";
+  PRIVATE,
+  button,
+  buttons,
+  card,
+  clip,
+  dim,
+  edit,
+  legacyClear,
+  menu,
+  picture,
+  rule,
+  section,
+  text,
+  view,
+} from "../ui/kit.js";
+import { bannerFile } from "../ui/banner.js";
+import { commandIds, mention } from "../ui/commands.js";
 
 const SUPPORT_LINK = "https://discord.gg/9zB8bdmCj7";
 const YOUTUBE_LINK = "https://youtu.be/ysb3arIht0M?si=4t69-TsHYjkgzd3f";
 
-const CATEGORIES = [
-  { id: "general",    label: "General",    emoji: "📋", desc: "Bot info, utilities, and basic commands" },
-  { id: "moderation", label: "Moderation", emoji: "🔒", desc: "Manage users, warnings, and logs" },
-  { id: "economy",    label: "Economy",    emoji: "💵", desc: "Coins, credits, shop, and daily rewards" },
-  { id: "gambling",   label: "Gambling",   emoji: "🎰", desc: "Games of chance and betting" },
-  { id: "genshin",    label: "Genshin",    emoji: "⚔️", desc: "Builds, artifacts, and UID registration" },
-  { id: "management", label: "Management", emoji: "⚙️", desc: "Giveaways, tickets, roles, and automation" },
-  { id: "counting",   label: "Counting",   emoji: "⌨️", desc: "Counting game with save mechanics" },
-  { id: "music",      label: "Music",      emoji: "🎵", desc: "Playback, queue, and listening stats" },
-  { id: "security",   label: "Security",   emoji: "🛡️", desc: "Ghost ping alerts and reaction roles" },
+const BANNER_NAME = "nilou-help.png";
+const PAGE_MAX = 12; // commands on one page of a long category
+const SINGLE_PAGE_MAX = 16; // a category this size or smaller is one page
+
+// ── What is in each category ────────────────────────────────────────────────
+// Paths name a command ("ping") or one of its subcommands ("music play"). A bare
+// command name claims all its subcommands. The words and the "/name" come from the
+// real command definitions, so this list only decides where each command lives.
+// A test fails when a command has no home here, so help cannot fall out of date.
+export const CATEGORIES = [
+  {
+    id: "general", label: "General", emoji: "📋", blurb: "Everyday tools and bot info",
+    groups: [{ paths: ["help", "ping", "botinfo", "serverinfo", "nilou", "ai", "timestamp", "afk", "countdown", "echo"] }],
+  },
+  {
+    id: "music", label: "Music", emoji: "🎵", blurb: "Play, queue, stats, Last.fm",
+    groups: [
+      { title: "Playback", paths: ["music play", "music insert", "music pause", "music resume", "music stop", "music skip", "music previous", "music skipto", "music seek", "music join", "music leave"] },
+      { title: "Queue", paths: ["music queue", "music nowplaying", "nowplaying", "music move", "music remove", "music shuffle", "music clear"] },
+      { title: "Modes", paths: ["music loop", "music autoplay", "music volume", "music 247"] },
+      { title: "Stats and Last.fm", paths: ["music stats", "music toptracks", "connect", "fm", "fmrecent", "scrobble", "musichelp"] },
+    ],
+  },
+  {
+    id: "economy", label: "Economy", emoji: "💵", blurb: "Coins, rewards, shop, gambling",
+    groups: [
+      { title: "Theater economy", paths: ["economy", "collect"] },
+      { title: "Gambling hall", paths: ["gamble"] },
+    ],
+  },
+  {
+    id: "games", label: "Games", emoji: "🎲", blurb: "Counting and emoji hunt",
+    groups: [
+      { title: "Counting", paths: ["counting"] },
+      { title: "Emoji hunt", paths: ["emojihunt"] },
+    ],
+  },
+  {
+    id: "genshin", label: "Genshin", emoji: "⚔️", blurb: "Builds, artifacts, Crit Value",
+    groups: [{ paths: ["register", "profile", "build", "list", "top_artifacts", "cv_calc", "about"] }],
+  },
+  {
+    id: "moderation", label: "Moderation", emoji: "🔒", blurb: "Bans, warnings, logs, safety",
+    groups: [
+      { title: "Actions", paths: ["ban", "kick", "timeout", "warn", "purge"] },
+      { title: "Logs and safety", paths: ["logging", "ghostping", "adminrole"] },
+    ],
+  },
+  {
+    id: "support", label: "Support", emoji: "🎫", blurb: "Tickets and private ModMail",
+    groups: [
+      { title: "Tickets", paths: ["ticket", "delete"] },
+      { title: "ModMail", paths: ["modmail"] },
+    ],
+  },
+  {
+    id: "community", label: "Community", emoji: "🌸", blurb: "Welcome, roles, starboards",
+    groups: [
+      { title: "Messages", paths: ["welcome", "sticky", "reactionrole"] },
+      { title: "Starboards", paths: ["starboard"] },
+      { title: "Roles", paths: ["role"] },
+    ],
+  },
+  {
+    id: "automation", label: "Automation", emoji: "⚡", blurb: "Triggers, giveaways, embeds",
+    groups: [{ paths: ["trigger", "giveaway", "drops", "embed"] }],
+  },
 ];
 
-const COMMANDS = {
-  general: [
-    { cmd: "about",      desc: "About Nilou Bot" },
-    { cmd: "ai ask",     desc: "Quick help, math, planning, or image analysis" },
-    { cmd: "botinfo",    desc: "Bot statistics and uptime" },
-    { cmd: "echo",       desc: "Send a message anonymously" },
-    { cmd: "help",       desc: "View this command menu" },
-    { cmd: "nilou",      desc: "Random Nilou image" },
-    { cmd: "ping",       desc: "Check bot latency" },
-    { cmd: "serverinfo", desc: "View server details" },
-    { cmd: "countdown",  desc: "Create event countdown timers" },
-    { cmd: "timestamp",  desc: "Generate Discord timestamps" },
-    { cmd: "afk",        desc: "Set or clear AFK status" },
-  ],
-  moderation: [
-    { cmd: "ban",      desc: "Ban a member from the server" },
-    { cmd: "kick",     desc: "Kick a member from the server" },
-    { cmd: "purge",    desc: "Bulk delete messages" },
-    { cmd: "timeout",  desc: "Timeout a member" },
-    { cmd: "warn",     desc: "Warn a member (point system)" },
-    { cmd: "logging",  desc: "Configure event logging channels" },
-    { cmd: "starboard", desc: "Set up reaction starboards" },
-  ],
-  economy: [
-    { cmd: "economy balance",    desc: "Check your balance" },
-    { cmd: "economy daily",      desc: "Claim daily reward with streaks" },
-    { cmd: "economy perform",    desc: "Perform on stage for coins and fame" },
-    { cmd: "economy work",       desc: "Work a shift (4h cooldown)" },
-    { cmd: "economy profile",    desc: "View your theater profile" },
-    { cmd: "economy shop",       desc: "Browse the item shop" },
-    { cmd: "economy buy",        desc: "Purchase an item" },
-    { cmd: "economy inventory",  desc: "View your inventory" },
-    { cmd: "economy transfer",   desc: "Send coins to another user" },
-    { cmd: "economy leaderboard", desc: "View top performers" },
-    { cmd: "collect",            desc: "Grab a random theater drop" },
-  ],
-  gambling: [
-    { cmd: "gamble bet",      desc: "Flip a coin for coins" },
-    { cmd: "gamble slots",    desc: "Spin the slot machine" },
-    { cmd: "gamble roulette", desc: "Play roulette" },
-    { cmd: "gamble credits",  desc: "Bet Theater Credits" },
-  ],
-  genshin: [
-    { cmd: "build",          desc: "Character build recommendations" },
-    { cmd: "cv_calc",        desc: "Calculate artifact Crit Value" },
-    { cmd: "list",           desc: "List registered UIDs" },
-    { cmd: "register",       desc: "Register your Genshin UID" },
-    { cmd: "top_artifacts",  desc: "View top artifact submissions" },
-  ],
-  management: [
-    { cmd: "adminrole",      desc: "Set admin permission role" },
-    { cmd: "drops",          desc: "Redirect theater drops to a channel" },
-    { cmd: "giveaway",       desc: "Run a button-based giveaway" },
-    { cmd: "role",           desc: "Assign or remove roles" },
-    { cmd: "sticky set",     desc: "Set an embed sticky message" },
-    { cmd: "sticky set-plain", desc: "Set a plain text sticky" },
-    { cmd: "ticket",         desc: "Open a support ticket" },
-    { cmd: "trigger",        desc: "Set auto-response triggers" },
-    { cmd: "welcome",        desc: "Configure welcome messages" },
-    { cmd: "embed",          desc: "Create a custom embed" },
-  ],
-  counting: [
-    { cmd: "counting set",      desc: "Set the counting channel" },
-    { cmd: "counting info",     desc: "View current count and high score" },
-    { cmd: "counting save",     desc: "Claim, use, buy, or check saves" },
-    { cmd: "counting donate",   desc: "Donate saves to the guild pool" },
-    { cmd: "counting guild-save", desc: "Use a guild pool save" },
-  ],
-  music: [
-    { cmd: "play",    desc: "Play a song or playlist" },
-    { cmd: "pause",   desc: "Pause the player" },
-    { cmd: "resume",  desc: "Resume playback" },
-    { cmd: "skip",    desc: "Skip the current track" },
-    { cmd: "stop",    desc: "Stop and clear the queue" },
-    { cmd: "queue",   desc: "View the current queue" },
-    { cmd: "volume",  desc: "Set the playback volume" },
-    { cmd: "music stats",     desc: "View your listening statistics" },
-    { cmd: "music toptracks", desc: "View server top tracks" },
-    { cmd: "musichelp",       desc: "Full music command reference" },
-  ],
-  security: [
-    { cmd: "ghostping",     desc: "Configure ghost ping detection" },
-    { cmd: "reactionrole",  desc: "Set up reaction role menus" },
-  ],
-};
+const MORE = { id: "more", label: "More", emoji: "✨", blurb: "Newer commands", groups: [{ paths: [] }] };
 
-function buildOverviewEmbed() {
-  const catLines = CATEGORIES.map(c => `${c.emoji} **${c.label}** — ${c.desc}`).join("\n");
-  return new EmbedBuilder()
-    .setColor(NILOU_RED)
-    .setAuthor({ name: "Nilou Bot • Command Center" })
-    .setTitle("✦ Command Guide")
-    .setDescription(
-      `Choose a category below to browse commands.\n\n${catLines}\n\n` +
-      `**Quick start**\n` +
-      `\`/ai ask\` for quick questions, math, planning, or image help.\n` +
-      `\`/help\` anytime to reopen this menu.\n\n` +
-      `Need help? [Join the support server](${SUPPORT_LINK}).`
-    )
-    .setFooter(FOOTER_MAIN)
-    .setTimestamp();
+// ── Reading the real commands ───────────────────────────────────────────────
+
+/** Every runnable command as { path, top, desc }: "music play", "ping", ... */
+export function listEntries(commands) {
+  const entries = [];
+  for (const cmd of commands.values()) {
+    const json = cmd.data.toJSON();
+    const subs = (json.options ?? []).filter((o) => o.type === 1 || o.type === 2);
+    if (subs.length === 0) {
+      entries.push({ path: json.name, top: json.name, desc: json.description });
+      continue;
+    }
+    for (const o of subs) {
+      if (o.type === 1) {
+        entries.push({ path: `${json.name} ${o.name}`, top: json.name, desc: o.description });
+      } else {
+        for (const s of o.options ?? []) {
+          entries.push({ path: `${json.name} ${o.name} ${s.name}`, top: json.name, desc: s.description });
+        }
+      }
+    }
+  }
+  return entries;
 }
 
-function buildCategoryEmbed(catId, page = 0) {
-  const cat = CATEGORIES.find(c => c.id === catId);
-  const cmds = COMMANDS[catId] || [];
-  const perPage = 10;
-  const totalPages = Math.max(1, Math.ceil(cmds.length / perPage));
-  const p = Math.min(page, totalPages - 1);
-  const slice = cmds.slice(p * perPage, (p + 1) * perPage);
-
-  const desc = slice.map(c => `\`/${c.cmd}\` — ${c.desc}`).join("\n");
-
-  const embed = new EmbedBuilder()
-    .setColor(NILOU_RED)
-    .setAuthor({ name: "Nilou Bot • Command Center" })
-    .setTitle(`${cat.emoji} ${cat.label}`)
-    .setDescription(desc)
-    .setFooter({ text: `Page ${p + 1} of ${totalPages} • Use /help to return` })
-    .setTimestamp();
-
-  return { embed, totalPages, p };
+/** Index of the group (and place in it) that claims this entry, or null. */
+function claim(entry, groups) {
+  for (let g = 0; g < groups.length; g += 1) {
+    const at = groups[g].paths.indexOf(entry.path);
+    if (at !== -1) return { g, at };
+  }
+  for (let g = 0; g < groups.length; g += 1) {
+    const at = groups[g].paths.indexOf(entry.top);
+    if (at !== -1) return { g, at };
+  }
+  return null;
 }
 
-function buildSelectRow() {
-  const select = new StringSelectMenuBuilder()
-    .setCustomId("help_category")
-    .setPlaceholder("Select a category...")
-    .addOptions(
-      CATEGORIES.map(c => ({
+/**
+ * The help model: each category with its commands grouped and sorted. Commands no
+ * category claims land in a trailing "More" category, so nothing is ever hidden.
+ */
+export function buildHelp(commands) {
+  const entries = listEntries(commands);
+  const all = [...CATEGORIES, MORE];
+  const homes = new Map(); // entry path -> category id
+  const categories = all.map((cat) => ({ ...cat, items: [] }));
+
+  for (const entry of entries) {
+    let placed = false;
+    for (const cat of categories) {
+      if (cat === categories[categories.length - 1]) break;
+      const hit = claim(entry, cat.groups);
+      if (hit) {
+        cat.items.push({ ...entry, g: hit.g, at: hit.at, order: cat.items.length });
+        homes.set(entry.path, cat.id);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      const more = categories[categories.length - 1];
+      more.items.push({ ...entry, g: 0, at: 0, order: more.items.length });
+      homes.set(entry.path, more.id);
+    }
+  }
+
+  const result = [];
+  for (const cat of categories) {
+    if (cat.items.length === 0) continue;
+    const groups = cat.groups.map((g) => ({ title: g.title, entries: [] }));
+    cat.items.sort((a, b) => a.g - b.g || a.at - b.at || a.order - b.order);
+    for (const item of cat.items) groups[item.g].entries.push(item);
+    result.push({
+      id: cat.id,
+      label: cat.label,
+      emoji: cat.emoji,
+      blurb: cat.blurb,
+      count: cat.items.length,
+      groups: groups.filter((g) => g.entries.length > 0),
+    });
+  }
+  return { categories: result, total: entries.length, homes };
+}
+
+/**
+ * Splits a category's groups into pages. A small category is one page. A long one
+ * keeps each group whole where it can and starts a new page rather than leaving a
+ * group half on each; a group longer than a page is cut into even parts.
+ */
+export function paginate(groups, max = PAGE_MAX, single = SINGLE_PAGE_MAX) {
+  const total = groups.reduce((n, g) => n + g.entries.length, 0);
+  if (total <= single) return [groups.filter((g) => g.entries.length > 0)];
+
+  const pages = [];
+  let page = [];
+  let used = 0;
+  const flush = () => {
+    if (page.length) pages.push(page);
+    page = [];
+    used = 0;
+  };
+  for (const group of groups) {
+    const n = group.entries.length;
+    if (n === 0) continue;
+    const parts = Math.ceil(n / max);
+    const size = Math.ceil(n / parts);
+    for (let i = 0; i < n; i += size) {
+      const chunk = group.entries.slice(i, i + size);
+      if (used > 0 && used + chunk.length > max) flush();
+      page.push({ title: group.title, entries: chunk });
+      used += chunk.length;
+    }
+  }
+  flush();
+  return pages.length ? pages : [[]];
+}
+
+// ── Screens ─────────────────────────────────────────────────────────────────
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export function overviewMessage(help) {
+  const banner = bannerFile(
+    { kicker: "Nilou", title: "Command Center", sub: `${help.total} commands · ${help.categories.length} categories` },
+    BANNER_NAME,
+  );
+  return view(
+    [
+      picture(`attachment://${BANNER_NAME}`, "Nilou Command Center"),
+      text("**Everything Nilou can do.**\n-# Pick a category. Tap a command name to use it."),
+      help.categories.map((cat) =>
+        section(`**${cat.emoji}  ${cat.label}**\n-# ${cat.blurb}`, {
+          button: button({ id: `help_open:${cat.id}`, label: "Open" }),
+        }),
+      ),
+      rule(),
+      buttons(
+        button({ url: SUPPORT_LINK, label: "Support" }),
+        button({ url: YOUTUBE_LINK, label: "YouTube", emoji: "▶️" }),
+      ),
+    ],
+    { files: [banner] },
+  );
+}
+
+export function categoryMessage(help, id, page = 0, ids = new Map()) {
+  const cat = help.categories.find((c) => c.id === id);
+  if (!cat) return overviewMessage(help);
+
+  const pages = paginate(cat.groups);
+  const p = Math.min(Math.max(0, page), pages.length - 1);
+  const sub = `${plural(cat.count, "command")}${pages.length > 1 ? ` · page ${p + 1} of ${pages.length}` : ""}`;
+
+  const blocks = pages[p].map((group) => {
+    // The command on one line, what it does in small text under it: the same
+    // rhythm on a phone and on a desktop, with no ragged half-lines.
+    const lines = group.entries.map((e) => `${mention(e.path, ids)}\n${dim(clip(e.desc, 80))}`);
+    return text(group.title ? [`**${group.title}**`, ...lines].join("\n") : lines.join("\n"));
+  });
+
+  return view([
+    section(`**${cat.emoji}  ${cat.label}**\n${dim(sub)}`, {
+      button: button({ id: "help_home", label: "Back", emoji: "◀️" }),
+    }),
+    rule(),
+    blocks,
+    rule(),
+    pages.length > 1 &&
+      buttons(
+        button({ id: `help_prev:${cat.id}:${p}`, emoji: "◀️", disabled: p === 0 }),
+        button({ id: "help_page_indicator", label: `${p + 1} / ${pages.length}`, disabled: true }),
+        button({ id: `help_next:${cat.id}:${p}`, emoji: "▶️", disabled: p >= pages.length - 1 }),
+      ),
+    menu({
+      id: "help_category",
+      placeholder: "Jump to a category",
+      options: help.categories.map((c) => ({
         label: c.label,
         value: c.id,
-        description: c.desc,
+        description: clip(c.blurb, 100),
         emoji: c.emoji,
-      }))
-    );
-  return new ActionRowBuilder().addComponents(select);
+        default: c.id === cat.id,
+      })),
+    }),
+  ]);
 }
 
-function buildYouTubeRow() {
-  const button = new ButtonBuilder()
-    .setLabel("Watch on YouTube")
-    .setEmoji("▶️")
-    .setStyle(ButtonStyle.Link)
-    .setURL(YOUTUBE_LINK);
-
-  return new ActionRowBuilder().addComponents(button);
-}
-
-function buildNavRow(catId, page, totalPages) {
-  const prev = new ButtonBuilder()
-    .setCustomId(`help_prev:${catId}:${page}`)
-    .setEmoji("◀️")
-    .setStyle(ButtonStyle.Secondary)
-    .setDisabled(page <= 0);
-  const pageBtn = new ButtonBuilder()
-    .setCustomId("help_page_indicator")
-    .setLabel(`${page + 1} / ${totalPages}`)
-    .setStyle(ButtonStyle.Secondary)
-    .setDisabled(true);
-  const next = new ButtonBuilder()
-    .setCustomId(`help_next:${catId}:${page}`)
-    .setEmoji("▶️")
-    .setStyle(ButtonStyle.Secondary)
-    .setDisabled(page >= totalPages - 1);
-  const close = new ButtonBuilder()
-    .setCustomId("help_close")
-    .setEmoji("❌")
-    .setStyle(ButtonStyle.Danger);
-  return new ActionRowBuilder().addComponents(prev, pageBtn, next, close);
-}
+// ── Command and handlers ────────────────────────────────────────────────────
 
 export const data = new SlashCommandBuilder()
   .setName("help")
-  .setDescription("View all available Nilou bot commands");
+  .setDescription("Browse everything Nilou can do");
 
-export async function execute(interaction) {
-  const embed = buildOverviewEmbed();
-  const row = buildSelectRow();
-  const youtubeRow = buildYouTubeRow();
-  await interaction.reply({ embeds: [embed], components: [row, youtubeRow], ephemeral: true });
+async function context(client) {
+  return { help: buildHelp(client.commands), ids: await commandIds(client) };
 }
 
-export async function handleHelpSelect(interaction) {
-  const catId = interaction.values[0];
-  const { embed, totalPages } = buildCategoryEmbed(catId, 0);
-  const navRow = buildNavRow(catId, 0, totalPages);
-  const selectRow = buildSelectRow();
-  const youtubeRow = buildYouTubeRow();
+export async function execute(interaction) {
+  const { help } = await context(interaction.client);
+  await interaction.reply({ ...overviewMessage(help), flags: PRIVATE });
+}
 
-  await interaction.update({ embeds: [embed], components: [selectRow, navRow, youtubeRow] });
+/** The category drop-down (also used by help messages sent before this design). */
+export async function handleHelpSelect(interaction) {
+  const { help, ids } = await context(interaction.client);
+  await interaction.update({
+    ...edit(categoryMessage(help, interaction.values[0], 0, ids)),
+    ...legacyClear(interaction),
+  });
 }
 
 export async function handleHelpButton(interaction) {
   const id = interaction.customId;
-
-  if (id === "help_close") {
-    await interaction.update({
-      content: "🌸 Help menu closed. Use `/help` whenever you need it.",
-      embeds: [],
-      components: [],
-    });
-    return;
-  }
 
   if (id === "help_page_indicator") {
     await interaction.deferUpdate();
     return;
   }
 
-  let catId, page;
-  if (id.startsWith("help_prev:")) {
-    [, catId, page] = id.split(":");
-    page = Math.max(0, Number(page) - 1);
-  } else if (id.startsWith("help_next:")) {
-    [, catId, page] = id.split(":");
-    page = Number(page) + 1;
+  if (id === "help_close") {
+    await interaction.update({
+      ...edit(card({ title: "Help closed", sub: "Use /help whenever you need it." })),
+      ...legacyClear(interaction),
+    });
+    return;
+  }
+
+  const { help, ids } = await context(interaction.client);
+  let message;
+
+  if (id === "help_home") {
+    message = overviewMessage(help);
+  } else if (id.startsWith("help_open:")) {
+    message = categoryMessage(help, id.slice("help_open:".length), 0, ids);
+  } else if (id.startsWith("help_prev:") || id.startsWith("help_next:")) {
+    const [kind, cat, page] = id.split(":");
+    message = categoryMessage(help, cat, Number(page) + (kind === "help_next" ? 1 : -1), ids);
   } else {
     await interaction.deferUpdate();
     return;
   }
 
-  const { embed, totalPages, p } = buildCategoryEmbed(catId, page);
-  const navRow = buildNavRow(catId, p, totalPages);
-  const selectRow = buildSelectRow();
-  const youtubeRow = buildYouTubeRow();
-
-  await interaction.update({ embeds: [embed], components: [selectRow, navRow, youtubeRow] });
+  await interaction.update({ ...edit(message), ...legacyClear(interaction) });
 }

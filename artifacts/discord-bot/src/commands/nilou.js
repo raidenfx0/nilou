@@ -1,5 +1,5 @@
-import { SlashCommandBuilder, EmbedBuilder } from "discord.js";
-import { NILOU_RED, FOOTER_MAIN, DIVIDER } from "../theme.js";
+import { SlashCommandBuilder } from "discord.js";
+import { picture, text, view } from "../ui/kit.js";
 
 /**
  * Nilou Image Database
@@ -45,27 +45,24 @@ export const data = new SlashCommandBuilder()
   .setName("nilou")
   .setDescription("Get a random Nilou image from the Zubayr Theater");
 
-/**
- * Executes the /nilou command
- * Linked via your index.js command handler
- */
+/** The message for one picture and caption, so it can be tested without Discord. */
+export function nilouMessage(image, caption) {
+  return view([
+    text("**Nilou**\n-# Dancer of the Zubayr Theater"),
+    picture(image, "A picture of Nilou"),
+    text(caption),
+  ]);
+}
+
 export async function execute(interaction) {
   const image = NILOU_IMAGES[Math.floor(Math.random() * NILOU_IMAGES.length)];
   const caption = CAPTIONS[Math.floor(Math.random() * CAPTIONS.length)];
 
-  const embed = new EmbedBuilder()
-    .setColor(NILOU_RED)
-    .setTitle("✦ Nilou — Dancer of the Zubayr Theater")
-    .setDescription(`${DIVIDER}\n${caption}\n${DIVIDER}`)
-    .setImage(image)
-    .setFooter(FOOTER_MAIN)
-    .setTimestamp();
-
   try {
-    await interaction.reply({ embeds: [embed] });
+    await interaction.reply(nilouMessage(image, caption));
   } catch (error) {
-    console.error("Error sending Nilou embed:", error);
-    // If embed fails, send just the link as a backup
-    await interaction.channel.send({ content: image });
+    console.error("Error sending Nilou card:", error);
+    // If the card fails, send just the link as a backup.
+    await interaction.reply({ content: image, allowedMentions: { parse: [] } }).catch(() => {});
   }
 }

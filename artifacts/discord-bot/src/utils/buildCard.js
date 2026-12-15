@@ -1,8 +1,6 @@
-import { createCanvas, loadImage, GlobalFonts } from "@napi-rs/canvas";
-import { existsSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { STAT_NAMES, ENKA_CDN } from "./genshinData.js";
+import { ensureFonts, font } from "../ui/fonts.js";
 
 // ── Look ─────────────────────────────────────────────────────────────────────
 // Quiet and neutral: one dark surface, hairline dividers, white and grey text.
@@ -16,19 +14,8 @@ const LINE   = "rgba(255,255,255,0.08)";
 const SOFT   = "rgba(255,255,255,0.05)";
 const ACCENT = "#f0c987";
 
-// Optional: drop any .ttf or .otf files into src/assets/fonts and they are used
-// first. Without them the card falls back to whatever fonts the host has.
-const FONT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "assets", "fonts");
-try {
-  if (existsSync(FONT_DIR)) {
-    for (const file of readdirSync(FONT_DIR)) {
-      if (/\.(ttf|otf)$/i.test(file)) GlobalFonts.registerFromPath(join(FONT_DIR, file));
-    }
-  }
-} catch { /* fonts are optional */ }
-
-const FAMILY = '"Inter", "DejaVu Sans", "Liberation Sans", "Noto Sans", sans-serif';
-const font = (size, weight = 400) => `${weight} ${size}px ${FAMILY}`;
+// Fonts come from the shared helper (Inter ships with the bot).
+ensureFonts();
 
 // ── Pictures ─────────────────────────────────────────────────────────────────
 const imageCache = new Map(); // url -> Image (small and bounded)
