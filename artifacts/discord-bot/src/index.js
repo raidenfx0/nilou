@@ -84,7 +84,13 @@ import { selfHostedNode, shoukakuOptions, superviseLavalink } from "./utils/lava
 
 import { loadCommands } from "./handlers/commands.js";
 import { loadEvents } from "./handlers/events.js";
-import { scheduleTheaterDropsForGuild, startTheaterDropScheduler } from "./events/messageCreate.js";
+import { scheduleTheaterDropsForGuild, startTheaterDropScheduler, flushActivity } from "./events/messageCreate.js";
+import {
+  guardInteraction,
+  createShutdown,
+  installProcessGuards,
+  installSignalHandlers,
+} from "./utils/lifecycle.js";
 import {
   tickets,
   ticketConfig,
@@ -167,18 +173,39 @@ const client = new Client({
   partials: [Partials.Message, Partials.Channel, Partials.Reaction, Partials.User],
 });
 
+// ─── Crash and shutdown safety ──────────────────────────────────────────────
+// Errors that reach the top are logged instead of ending the bot. On a stop
+// signal (Render sends SIGTERM on every deploy) the bot saves what it holds,
+// closes the database and exits within 10 seconds.
+client.on(Events.Error, (err) => console.error("❌ Discord client error:", err?.message ?? err));
+client.on(Events.ShardError, (err) => console.error("❌ Discord connection error:", err?.message ?? err));
+
+const shutdown = createShutdown({
+  steps: [
+    ["Discord client closed", () => client.destroy()],
+    ["Message counts saved", () => flushActivity()],
+    ["Database closed", () => pool.end()],
+  ],
+});
+installProcessGuards({ shutdown });
+installSignalHandlers({ shutdown });
+
 /**
  * Lavalink Configuration - self-hosted node first, then public fallback
  * Priority: your Render Lavalink (LAVALINK_HOST) alone → otherwise localhost + public fallbacks
  * See render-lavalink/README.md for the server and env vars.
  */
 const remoteNode = selfHostedNode();
-const selfHosted = remoteNode ?? {
-  name: "Nilou Local",
-  url: "localhost:2333",
-  auth: process.env.LAVALINK_PASSWORD || "niloubot-lavalink-2026",
-  secure: false,
-};
+// No password is written in the code. A local node is used only when
+// LAVALINK_PASSWORD is set; otherwise the bot falls back to the public nodes below.
+const selfHosted = remoteNode ?? (process.env.LAVALINK_PASSWORD
+  ? { name: "Nilou Local", url: "localhost:2333", auth: process.env.LAVALINK_PASSWORD, secure: false }
+  : null);
+if (!selfHosted) {
+  console.warn("⚠️ LAVALINK_HOST and LAVALINK_PASSWORD are not set. Music uses the public Lavalink nodes only.");
+} else if (remoteNode && !remoteNode.auth) {
+  console.warn("⚠️ LAVALINK_HOST is set but LAVALINK_PASSWORD is not. The Lavalink node will refuse the connection.");
+}
 const publicNodes = [
   {
     name: "AjieDev",
@@ -205,7 +232,7 @@ const publicNodes = [
     secure: true,
   }
 ];
-const Nodes = remoteNode ? [remoteNode] : [selfHosted, ...publicNodes];
+const Nodes = remoteNode ? [remoteNode] : [...(selfHosted ? [selfHosted] : []), ...publicNodes];
 
 /**
  * Initialize Kazagumo (Lavalink Wrapper)
@@ -219,7 +246,7 @@ client.manager = new Kazagumo({
     const guild = client.guilds.cache.get(guildId);
     if (guild) guild.shard.send(payload);
   }
-}, new Connectors.DiscordJS(client), Nodes, shoukakuOptions(process.env, { preferNode: selfHosted.name }));
+}, new Connectors.DiscordJS(client), Nodes, shoukakuOptions(process.env, { preferNode: selfHosted?.name }));
 
 scrobbler.setClient(client);
 
@@ -227,7 +254,7 @@ scrobbler.setClient(client);
 // Installs the error / reconnecting / close / ready / disconnect listeners plus
 // exponential-backoff reconnects, so a Lavalink restart or network drop never
 // crashes the bot or needs a redeploy. The self-hosted node is retried forever.
-superviseLavalink(client.manager.shoukaku, { persistent: [selfHosted.name] });
+superviseLavalink(client.manager.shoukaku, { persistent: selfHosted ? [selfHosted.name] : [] });
 
 client.manager.on("playerStart", async (player, track) => {
   console.log(`🎵 [Lavalink:${player?.shoukaku?.node?.name || "unknown"}] playerStart: "${track?.title}" in guild ${player?.guildId}`);
@@ -414,14 +441,24 @@ client.once(Events.ClientReady, async (readyClient) => {
     }],
   });
   // Restore giveaway timers after restart (so active giveaways auto-end on time)
-  restoreGiveawayTimers(readyClient);
-  await startTheaterDropScheduler(readyClient);
+  // One failing start-up step is logged and must not stop the commands from registering below.
+  const startStep = async (name, fn) => {
+    try {
+      await fn();
+    } catch (err) {
+      console.error(`❌ Start-up step "${name}" failed:`, err?.message ?? err);
+    }
+  };
+  await startStep("giveaway timers", () => restoreGiveawayTimers(readyClient));
+  await startStep("drop scheduler", () => startTheaterDropScheduler(readyClient));
   botStats.startTime = Date.now();
-  scrobbler.startRetryLoop();
+  await startStep("scrobble retry loop", () => scrobbler.startRetryLoop());
 
   // Cache custom emojis from the main server
-  const { initEmojiCache } = await import("./utils/emojiCache.js");
-  await initEmojiCache(readyClient); 
+  await startStep("emoji cache", async () => {
+    const { initEmojiCache } = await import("./utils/emojiCache.js");
+    await initEmojiCache(readyClient);
+  });
 
   const commandsJson = [...client.commands.values()].map((cmd) => cmd.data.toJSON());
   const appId = readyClient.user.id;
@@ -448,10 +485,16 @@ client.once(Events.ClientReady, async (readyClient) => {
 
 client.on(Events.GuildCreate, async (guild) => {
   console.log(`🌸 Joined new server: ${guild.name}. Using global commands.`);
-  await scheduleTheaterDropsForGuild(guild);
+  try {
+    await scheduleTheaterDropsForGuild(guild);
+  } catch (err) {
+    console.error(`❌ Could not schedule drops for ${guild.name}:`, err?.message ?? err);
+  }
 });
 
-client.on(Events.InteractionCreate, async (interaction) => {
+// Every button, menu and command goes through guardInteraction() below: an error
+// in any branch is logged and answered privately instead of crashing the bot.
+const handleInteraction = async (interaction) => {
   if (interaction.isAutocomplete()) {
     const command = client.commands.get(interaction.commandName);
     if (command?.autocomplete) {
@@ -578,7 +621,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
 
     if (id === "connect_spotify") {
-      const { getAuthUrl } = await import("../utils/spotify.js");
+      const { getAuthUrl } = await import("./utils/spotify.js");
       const url = getAuthUrl(`${process.env.BASE_URL || "https://nilou-bot-dashboard.replit.app"}/spotify/callback`, interaction.user.id);
       await interaction.reply({
         content: `🎵 To connect Spotify, visit this link and authorize the bot:\n**${url}**\n\nAfter authorizing, your now-playing cards will show album art and rich metadata.`,
@@ -628,9 +671,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
   }
-});
+};
 
-client.login(TOKEN);
+client.on(Events.InteractionCreate, guardInteraction(handleInteraction));
+
+// A login that fails (wrong token, Discord unreachable) must stop the bot loudly,
+// so the host shows it as failed, instead of leaving a process that looks alive.
+client.login(TOKEN).catch((err) => {
+  console.error("❌ Discord login failed:", err?.message ?? err);
+  shutdown("login failed", 1);
+});
 
 /**
  * HTTP API SERVER LOGIC

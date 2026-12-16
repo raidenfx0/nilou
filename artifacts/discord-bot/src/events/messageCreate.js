@@ -20,10 +20,14 @@ const dropTimers = new Map();
 
 // Giveaway activity only needs aggregate counters. Batch writes so busy
 // channels do not create one PostgreSQL query per message.
-async function flushActivity() {
-  const batch = [...activityCounters.values()];
-  activityCounters.clear();
-  await Promise.all(batch.map((entry) => upsertUserActivity(
+//
+// A batch that fails to save (database briefly down) goes on a retry list and is
+// sent again on the next flush, instead of being thrown away. The list is capped.
+const MAX_ACTIVITY_RETRIES = 5000;
+const activityRetries = [];
+
+function saveActivity(entry) {
+  return upsertUserActivity(
     entry.guildId,
     entry.userId,
     entry.timestamp,
@@ -31,7 +35,21 @@ async function flushActivity() {
     entry.count,
     entry.dayKey,
     entry.monthKey,
-  ).catch(() => {})));
+  ).then(() => null, (error) => {
+    if (activityRetries.length >= MAX_ACTIVITY_RETRIES) activityRetries.shift();
+    activityRetries.push(entry);
+    return error;
+  });
+}
+
+export async function flushActivity() {
+  const batch = [...activityRetries.splice(0), ...activityCounters.values()];
+  activityCounters.clear();
+  if (!batch.length) return;
+  const errors = (await Promise.all(batch.map(saveActivity))).filter(Boolean);
+  if (errors.length) {
+    console.warn(`⚠️ Could not save ${errors.length} activity count(s), will retry: ${errors[0]?.message ?? errors[0]}`);
+  }
 }
 
 const activityFlushTimer = setInterval(() => { void flushActivity(); }, ACTIVITY_FLUSH_MS);
@@ -299,10 +317,7 @@ export async function execute(message) {
     current.count += 1;
     current.timestamp = now;
   } else {
-    if (current) void upsertUserActivity(
-      current.guildId, current.userId, current.timestamp, current.count, current.count,
-      current.dayKey, current.monthKey,
-    ).catch(() => {});
+    if (current) void saveActivity(current);
     activityCounters.set(activityKey, { guildId, userId, timestamp: now, count: 1, dayKey, monthKey });
   }
 

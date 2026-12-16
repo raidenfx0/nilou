@@ -3,6 +3,11 @@ const { Pool } = pg;
 const MAX_AFK_AGE_MS = 30 * 86400000;
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
+// An idle connection that the database drops emits "error" on the pool. With no
+// listener Node treats that as an uncaught exception and ends the bot.
+pool.on("error", (err) => {
+  console.error("❌ Database pool error (the bot keeps running):", err?.message ?? err);
+});
 export { pool };
 
 // ─── Guild Settings ───────────────────────────────────────────────────────────
