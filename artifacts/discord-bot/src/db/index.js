@@ -1,4 +1,5 @@
 import pg from "pg";
+import { ensureEconomySchema } from "../economy/schema.js";
 const { Pool } = pg;
 const MAX_AFK_AGE_MS = 30 * 86400000;
 
@@ -455,6 +456,9 @@ export async function ensureTables() {
       inventory TEXT DEFAULT '[]'
     )
   `);
+
+  // Economy 2.0: ledger, inventory, equipment, buffs, cooldowns and battle tables (additive).
+  await ensureEconomySchema(pool);
 
   // One-time migration: for each user, keep the best guild record (highest level → exp → coins)
   const oldRows = await pool.query("SELECT * FROM economy").catch(() => ({ rows: [] }));

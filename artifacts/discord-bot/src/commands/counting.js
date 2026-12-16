@@ -6,8 +6,8 @@ import {
   upsertCountingConfig, getCountingConfig,
   getCountingSaves, upsertCountingSaves,
   getGuildSaves, setGuildSaves,
-  getEconomy, updateEconomy,
 } from "../db/index.js";
+import { getAccount, spend, applyDelta } from "../economy/core.js";
 
 const SAVE_BUY_COST = 50;
 const MAX_PERSONAL_SAVES = 5;
@@ -135,12 +135,18 @@ export async function execute(interaction) {
       if (saves.saves >= MAX_PERSONAL_SAVES) {
         return interaction.reply({ content: `❌ You are at max saves (${MAX_PERSONAL_SAVES}). Use one first!`, ephemeral: true });
       }
-      const eco = await getEconomy(userId);
-      if (Number(eco.theater_credits) < SAVE_BUY_COST) {
+      const paid = await spend(userId, "theater_credits", SAVE_BUY_COST, { reason: "counting_save", source: "counting" });
+      if (!paid) {
+        const eco = await getAccount(userId);
         return interaction.reply({ content: `❌ You need **${SAVE_BUY_COST} 🎟️ Theater Credits** but only have ${eco.theater_credits}.`, ephemeral: true });
       }
-      await updateEconomy(userId, { theater_credits: Number(eco.theater_credits) - SAVE_BUY_COST });
-      await upsertCountingSaves(guildId, userId, { saves: saves.saves + 1 });
+      try {
+        await upsertCountingSaves(guildId, userId, { saves: saves.saves + 1 });
+      } catch (err) {
+        // The save wasn't recorded, so give the credits back rather than keep them.
+        await applyDelta(userId, { theater_credits: SAVE_BUY_COST }, { reason: "counting_refund", source: "counting" });
+        throw err;
+      }
       return interaction.reply({ content: `🎟️ Spent **${SAVE_BUY_COST} TC** to buy a save! You now have **${saves.saves + 1}/${MAX_PERSONAL_SAVES}** saves.`, ephemeral: true });
     }
 

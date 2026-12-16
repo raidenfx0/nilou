@@ -1,7 +1,9 @@
 import { Events, EmbedBuilder, AttachmentBuilder } from "discord.js";
 import { stickyMessages, afkUsers, triggers, countingChannels, pendingDrops, dropChannels, dropSchedules, activityCounters } from "../data/store.js";
 import { NILOU_RED, FOOTER_STICKY, DIVIDER } from "../theme.js";
-import { getEconomy, updateEconomy, upsertCountingConfig, updateStickyLastMessage, upsertUserActivity, upsertGuildSettings, clearAfk } from "../db/index.js";
+import { upsertCountingConfig, updateStickyLastMessage, upsertUserActivity, upsertGuildSettings, clearAfk } from "../db/index.js";
+import { applyDelta, getActiveBuffs } from "../economy/core.js";
+import { buffMultipliers } from "../economy/items.js";
 import { createLevelCard } from "../utils/levelCard.js";
 import { handleModmailMessage } from "../commands/modmail.js";
 import { activityTracker } from "../utils/activityTracker.js";
@@ -11,6 +13,8 @@ const chatCooldowns   = new Map(); // `${guildId}:${userId}` → timestamp
 const XP_PER_MSG    = 5;
 const COINS_PER_MSG = 2;
 const XP_COOLDOWN   = 60_000;
+const MIN_XP_MESSAGE_LENGTH = 4;                // shorter messages earn nothing
+const lastChatText  = new Map();                // userId -> previous message (repeats earn nothing)
 const DROP_EXPIRE   = 120_000;     // 2 min to collect
 const ACTIVITY_FLUSH_MS = 30_000;
 const DROP_SLOTS_PER_WEEK = 3;
@@ -37,28 +41,6 @@ async function flushActivity() {
 
 const activityFlushTimer = setInterval(() => { void flushActivity(); }, ACTIVITY_FLUSH_MS);
 activityFlushTimer.unref?.();
-
-// EXP thresholds (same as economy.js)
-const LEVELS = [0, 100, 300, 600, 1100, 1800, 2700, 3800, 5200, 7000, 9200,
-  12000, 15500, 19700, 24800, 31000, 38500, 47500, 58000, 70500, 85000];
-function getLevelFromExp(exp) {
-  let lv = 1;
-  for (let i = 1; i < LEVELS.length; i++) {
-    if (exp >= LEVELS[i]) lv = i + 1; else break;
-  }
-  return lv;
-}
-function getRank(lv) {
-  const RANKS = [
-    { name: "Stagehand",  min: 1  },
-    { name: "Performer",  min: 5  },
-    { name: "Soloist",    min: 10 },
-    { name: "Star",       min: 20 },
-    { name: "Idol",       min: 35 },
-    { name: "Legend",     min: 50 },
-  ];
-  return [...RANKS].reverse().find(r => lv >= r.min)?.name || "Stagehand";
-}
 
 // Theater-themed drop messages
 const DROP_MESSAGES = [
@@ -380,40 +362,40 @@ export async function execute(message) {
   }
 
   // ─── Chat XP / Coin gain (60s cooldown) ─────────────────────────────────────
+  // Short messages and the same message repeated back to back don't count.
+  const text = message.content.trim();
+  const repeated = lastChatText.get(userId) === text.toLowerCase();
+  lastChatText.set(userId, text.toLowerCase());
   const xpKey  = `${guildId}:${userId}`;
   const lastXp = chatCooldowns.get(xpKey) || 0;
-  if (Date.now() - lastXp >= XP_COOLDOWN) {
+  if (text.length >= MIN_XP_MESSAGE_LENGTH && !repeated && Date.now() - lastXp >= XP_COOLDOWN) {
     chatCooldowns.set(xpKey, Date.now());
     try {
-      const eco      = await getEconomy(userId);
-      const oldExp   = Number(eco.exp);
-      const newExp   = oldExp + XP_PER_MSG;
-      const newCoins = Number(eco.coins) + COINS_PER_MSG;
-      const oldLevel = getLevelFromExp(oldExp);
-      const newLevel = getLevelFromExp(newExp);
-      let   newTC    = Number(eco.theater_credits);
+      const m   = buffMultipliers(await getActiveBuffs(userId));
+      const exp = Math.round(XP_PER_MSG * m.exp);
+      const r   = await applyDelta(userId, { coins: COINS_PER_MSG, exp }, { reason: "chat", source: "chat", meta: { guild: guildId } });
 
-      if (newLevel > oldLevel) {
+      if (r.levelUp) {
+        const newLevel = r.levelUp.to;
+        const rank     = r.levelUp.rank;
         const tcReward = newLevel * 5;
-        newTC += tcReward;
+        await applyDelta(userId, { theater_credits: tcReward }, { reason: "levelup", source: "chat", meta: { level: newLevel } });
 
         try {
           const buf  = await createLevelCard({
             username:    message.author.username,
             avatarUrl:   message.author.displayAvatarURL({ extension: "png", size: 256 }),
             level:       newLevel,
-            rewardLines: [`🎟️ +${tcReward} Theater Credits`, `Rank: ${getRank(newLevel)}`],
+            rewardLines: [`🎟️ +${tcReward} Theater Credits`, `Rank: ${rank}`],
           });
           const file  = new AttachmentBuilder(buf, { name: "levelup.png" });
-          const lvMsg = await message.channel.send({ content: `🎭 ${message.author} leveled up to **Level ${newLevel}** — ${getRank(newLevel)}!`, files: [file] });
+          const lvMsg = await message.channel.send({ content: `🎭 ${message.author} leveled up to **Level ${newLevel}** — ${rank}!`, files: [file] });
           setTimeout(() => lvMsg.delete().catch(() => {}), 15000);
         } catch {
-          const lvMsg = await message.channel.send(`🎭 ${message.author} leveled up to **Level ${newLevel}** — ${getRank(newLevel)}! +${tcReward} 🎟️`);
+          const lvMsg = await message.channel.send(`🎭 ${message.author} leveled up to **Level ${newLevel}** — ${rank}! +${tcReward} 🎟️`);
           setTimeout(() => lvMsg.delete().catch(() => {}), 8000);
         }
       }
-
-      await updateEconomy(userId, { exp: newExp, coins: newCoins, level: newLevel, rank: getRank(newLevel), theater_credits: newTC });
     } catch {}
   }
 

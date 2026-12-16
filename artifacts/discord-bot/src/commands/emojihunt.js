@@ -8,7 +8,7 @@
  */
 
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
-import { updateEconomy, getEconomy } from '../db/index.js';
+import { applyDelta } from '../economy/core.js';
 
 const activeGames = new Map();
 const userStats = new Map();
@@ -315,12 +315,8 @@ export async function execute(interaction) {
                 const tcReward = Math.max(5, Math.floor(finalPoints / 2));
                 const coinsReward = finalPoints * 10;
                 try {
-                    const eco = await getEconomy(m.author.id);
-                    await updateEconomy(m.author.id, {
-                        theater_credits: Number(eco.theater_credits) + tcReward,
-                        coins: Number(eco.coins) + coinsReward,
-                        fame: Number(eco.fame) + 5,
-                    });
+                    await applyDelta(m.author.id, { theater_credits: tcReward, coins: coinsReward, fame: 5 },
+                        { reason: 'emojihunt', source: 'emojihunt', meta: { points: finalPoints } });
                 } catch {}
 
                 await m.react('🌸');

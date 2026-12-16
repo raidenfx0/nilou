@@ -37,6 +37,8 @@ import * as emojihuntCmd     from "../commands/emojihunt.js";
 import * as warnCmd          from "../commands/warn.js";
 import * as loggingCmd       from "../commands/logging.js";
 import * as economyCmd       from "../commands/economy.js";
+import * as battleCmd        from "../commands/battle.js";
+import * as loadoutCmd       from "../commands/loadout.js";
 import * as gamblingCmd      from "../commands/gambling.js";
 import * as countingCmd      from "../commands/counting.js";
 import * as collectCmd       from "../commands/collect.js";
@@ -61,7 +63,7 @@ export function loadCommands(client) {
     registerCmd, aboutCmd, profileCmd, listCmd, buildCmd, cvCalcCmd,
     topArtifactsCmd, banCmd, kickCmd, timeoutCmd,
     roleCmd, echoCmd, emojihuntCmd,
-    warnCmd, loggingCmd, economyCmd, gamblingCmd, countingCmd,
+    warnCmd, loggingCmd, economyCmd, battleCmd, loadoutCmd, gamblingCmd, countingCmd,
     collectCmd, starboardCmd, dropsCmd,
     connectCmd, scrobbleCmd, nowplayingCmd, fmCmd, fmrecentCmd,
     aiCmd, modmailCmd,

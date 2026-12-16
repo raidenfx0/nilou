@@ -135,6 +135,11 @@ import { activityTracker } from "./utils/activityTracker.js";
 import { startMotmScheduler } from "./utils/motmAward.js";
 import { handleMotmModal } from "./commands/motm.js";
 import { LASTFM_BUTTON_IDS, handleLastFmButton } from "./utils/lastfmLink.js";
+import { handleBattleButton, manager as battleManager } from "./commands/battle.js";
+import { BUTTON_PREFIX as BATTLE_PREFIX } from "./economy/battle/ui.js";
+import { sweepStaleBattles } from "./economy/battle/store.js";
+import { pruneLedger } from "./economy/core.js";
+import { onShutdown } from "./utils/shutdown.js";
 import { MUSIC_BUTTON_PREFIX, handleMusicButton } from "./utils/musicControls.js";
 import { queueAutoplayTrack, scheduleIdleLeave, clearIdleLeave } from "./utils/musicSession.js";
 import {
@@ -428,6 +433,15 @@ client.once(Events.ClientReady, async (readyClient) => {
     startMotmScheduler(readyClient);
   }).catch((err) => console.error("❌ Member of the Month failed to start:", err?.message || err));
 
+  // Dance battles: refund any stake left in escrow by a battle that was cut short (e.g. a restart),
+  // now and every few minutes. Only battles stuck for 10+ minutes are touched, so live ones are safe.
+  const sweep = () => sweepStaleBattles().then((n) => { if (n) console.log(`💃 Refunded ${n} stranded battle(s).`); }).catch((err) => console.error("❌ Battle sweep failed:", err?.message || err));
+  startupReady.then(() => { void sweep(); setInterval(sweep, 5 * 60_000).unref(); });
+
+  // Trim old audit-log rows (chat XP is the bulk of them) once at startup and every 6 hours.
+  const prune = () => pruneLedger().then((r) => { if (r.chat + r.other) console.log(`🧹 Pruned ${r.chat + r.other} old ledger rows.`); }).catch((err) => console.error("❌ Ledger prune failed:", err?.message || err));
+  startupReady.then(() => { void prune(); setInterval(prune, 6 * 60 * 60_000).unref(); });
+
   // Cache custom emojis from the main server
   const { initEmojiCache } = await import("./utils/emojiCache.js");
   await initEmojiCache(readyClient); 
@@ -586,6 +600,18 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
+    if (id.startsWith(BATTLE_PREFIX)) {
+      try {
+        await handleBattleButton(interaction);
+      } catch (err) {
+        console.error(`❌ Battle button "${id}" failed:`, err?.stack || err);
+        const msg = { content: "❌ Something went wrong with that move.", ephemeral: true };
+        if (interaction.deferred || interaction.replied) await interaction.followUp(msg).catch(() => {});
+        else await interaction.reply(msg).catch(() => {});
+      }
+      return;
+    }
+
     if (LASTFM_BUTTON_IDS.includes(id) || id.startsWith(MUSIC_BUTTON_PREFIX)) {
       try {
         if (id.startsWith(MUSIC_BUTTON_PREFIX)) await handleMusicButton(interaction);
@@ -652,17 +678,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
-
-// Render stops the bot with SIGTERM on every deploy: save buffered activity (up to ~30s of
-// messages and voice time) before exiting so it isn't lost.
-for (const signal of ["SIGTERM", "SIGINT"]) {
-  process.once(signal, async () => {
-    try {
-      await Promise.race([activityTracker.flush(), new Promise((resolve) => setTimeout(resolve, 5000))]);
-    } catch { /* exiting anyway */ }
-    process.exit(0);
-  });
-}
+// Render stops the bot with SIGTERM on every deploy: save anything held in memory before exiting.
+// (One shared handler, so one feature finishing can't exit the process before another has saved.)
+onShutdown(() => battleManager.shutdown(), "dance battles");            // give back stakes of battles in progress
+onShutdown(() => activityTracker.flush(), "member of the month");       // buffered messages and voice time
 
 client.login(TOKEN);
 

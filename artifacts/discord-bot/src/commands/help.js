@@ -83,6 +83,10 @@ const COMMANDS = {
     { cmd: "motm setup",     desc: "Set up Member of the Month: role, blacklist role and channel" },
     { cmd: "motm leaderboard", desc: "See who is leading this month's activity" },
     { cmd: "motm stats",     desc: "View your activity points" },
+    { cmd: "battle queue",   desc: "Live dance battle against dancers from any server" },
+    { cmd: "battle rules",   desc: "How dance battles, stakes and rewards work" },
+    { cmd: "loadout",        desc: "Dress your dancer in gear you own" },
+    { cmd: "economy use",    desc: "Use a consumable (Grace Blessing, potions...)" },
   ],
   counting: [
     { cmd: "counting set",      desc: "Set the counting channel" },
